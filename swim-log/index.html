@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>수영 로그 · Swim Log</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="device-shell">
+    <div class="device-notch" aria-hidden="true"></div>
+
+    <div class="phone">
+      <!-- Status bar -->
+      <div class="status-bar" aria-hidden="true">
+        <span class="status-bar__time">14:32</span>
+        <div class="status-bar__icons">
+          <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="0.5"/><rect x="4.5" y="5" width="3" height="7" rx="0.5"/><rect x="9" y="2" width="3" height="10" rx="0.5"/><rect x="13" y="0" width="3" height="12" rx="0.5"/></svg>
+          <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.5C10.5 2.5 12.7 3.6 14.2 5.3L15.6 3.9C13.7 1.8 11 0.5 8 0.5C5 0.5 2.3 1.8 0.4 3.9L1.8 5.3C3.3 3.6 5.5 2.5 8 2.5ZM8 6.5C9.4 6.5 10.7 7 11.7 7.9L13.1 6.5C11.7 5.2 9.9 4.5 8 4.5C6.1 4.5 4.3 5.2 2.9 6.5L4.3 7.9C5.3 7 6.6 6.5 8 6.5ZM8 10.5C8.8 10.5 9.5 10.2 10.1 9.7L8 7.6L5.9 9.7C6.5 10.2 7.2 10.5 8 10.5Z"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.5" y="0.5" width="18" height="10" rx="2" stroke="currentColor"/><rect x="2" y="2" width="13" height="7" rx="1" fill="currentColor"/><path d="M20 4v3a1.5 1.5 0 000-3z" fill="currentColor"/></svg>
+        </div>
+      </div>
+
+      <!-- App header -->
+      <header class="app-header">
+        <button class="app-header__back" aria-label="뒤로">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="app-header__center">
+          <h1 class="app-header__title">수영 로그</h1>
+          <p class="app-header__date">6월 19일 (금)</p>
+        </div>
+        <button class="app-header__share" aria-label="공유">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8M16 6l-4-4-4 4M12 2v13"/></svg>
+        </button>
+      </header>
+
+      <!-- Device connection banner -->
+      <div class="connect-banner">
+        <span class="connect-banner__dot"></span>
+        <span>Arduino Nano WiFi 연결됨</span>
+        <span class="connect-banner__sync">WiFi 동기화</span>
+      </div>
+
+      <main class="screen">
+        <!-- Hero summary -->
+        <section class="hero-card" aria-label="수영 요약">
+          <div class="hero-card__main">
+            <span class="hero-card__label">이동 거리</span>
+            <span class="hero-card__distance">1,823<small>m</small></span>
+            <span class="hero-card__sub">스트로크 1,284 × 1.42m</span>
+          </div>
+          <div class="hero-card__time-block">
+            <span class="hero-card__label">수영 시간</span>
+            <span class="hero-card__time">42:18</span>
+          </div>
+        </section>
+
+        <!-- Quick metrics -->
+        <section class="metric-row" aria-label="핵심 지표">
+          <div class="metric-chip metric-chip--strokes">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 12h16M4 8h12M4 16h10"/><circle cx="19" cy="12" r="2"/></svg>
+            <div>
+              <span class="metric-chip__val">1,284</span>
+              <span class="metric-chip__lbl">스트로크</span>
+            </div>
+          </div>
+          <div class="metric-chip metric-chip--pace">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            <div>
+              <span class="metric-chip__val">2:19</span>
+              <span class="metric-chip__lbl">/100m</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Body data -->
+        <section class="section-card" aria-labelledby="body-heading">
+          <div class="section-card__head">
+            <h2 id="body-heading" class="section-card__title">신체 데이터</h2>
+            <span class="section-card__badge">IMU</span>
+          </div>
+          <div class="body-row">
+            <div class="body-item">
+              <span class="body-item__lbl">키</span>
+              <span class="body-item__val">172<small>cm</small></span>
+            </div>
+            <div class="body-divider"></div>
+            <div class="body-item">
+              <span class="body-item__lbl">팔 길이</span>
+              <span class="body-item__val">58<small>cm</small></span>
+            </div>
+          </div>
+          <div class="stroke-estimate">
+            <div class="stroke-estimate__info">
+              <span class="stroke-estimate__lbl">추정 평균 스트로크 길이</span>
+              <span class="stroke-estimate__formula">팔 길이 × 0.82 × 보정</span>
+            </div>
+            <span class="stroke-estimate__val">1.42<small>m</small></span>
+          </div>
+        </section>
+
+        <!-- Map -->
+        <section class="section-card section-card--flush" aria-labelledby="map-heading">
+          <div class="section-card__head section-card__head--pad">
+            <h2 id="map-heading" class="section-card__title">수영 경로</h2>
+            <span class="section-card__loc">해운대 해변</span>
+          </div>
+
+          <div class="map-view" role="img" aria-label="해안 수영 경로 지도">
+            <svg class="map-svg" viewBox="0 0 800 420" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <linearGradient id="landGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#d4d4aa"/>
+                  <stop offset="100%" stop-color="#a8a878"/>
+                </linearGradient>
+                <filter id="glow">
+                  <feGaussianBlur stdDeviation="3" result="blur"/>
+                  <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+                <linearGradient id="pathGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#67e8f9"/>
+                  <stop offset="50%" stop-color="#22d3ee"/>
+                  <stop offset="100%" stop-color="#06b6d4"/>
+                </linearGradient>
+              </defs>
+              <path d="M0,0 L800,0 L800,95 Q650,110 520,98 Q380,85 240,100 Q120,112 0,95 Z" fill="url(#landGrad)"/>
+              <g opacity="0.15" stroke="#e0f2fe" stroke-width="0.5">
+                <line x1="0" y1="150" x2="800" y2="150"/><line x1="0" y1="220" x2="800" y2="220"/>
+                <line x1="0" y1="290" x2="800" y2="290"/><line x1="160" y1="100" x2="160" y2="420"/>
+                <line x1="320" y1="100" x2="320" y2="420"/><line x1="480" y1="100" x2="480" y2="420"/>
+              </g>
+              <rect x="0" y="100" width="800" height="80" fill="#0284c7" opacity="0.25"/>
+              <rect x="0" y="180" width="800" height="100" fill="#0369a1" opacity="0.3"/>
+              <rect x="0" y="280" width="800" height="140" fill="#0c4a6e" opacity="0.35"/>
+              <path d="M 120,115 C 180,130 220,160 260,195 C 300,230 340,250 400,265 C 460,280 520,290 580,310 C 620,325 660,350 690,380 C 710,400 730,410 750,405"
+                fill="none" stroke="url(#pathGrad)" stroke-width="4" stroke-linecap="round" filter="url(#glow)"/>
+              <g>
+                <circle cx="120" cy="115" r="6" fill="#67e8f9" stroke="#fff" stroke-width="2"/>
+                <circle cx="750" cy="405" r="6" fill="#06b6d4" stroke="#fff" stroke-width="2"/>
+              </g>
+              <g transform="translate(580, 310)">
+                <circle r="14" fill="none" stroke="#fbbf24" stroke-width="2" opacity="0.6">
+                  <animate attributeName="r" values="10;18;10" dur="2s" repeatCount="indefinite"/>
+                  <animate attributeName="opacity" values="0.8;0.2;0.8" dur="2s" repeatCount="indefinite"/>
+                </circle>
+                <circle r="5" fill="#fbbf24"/>
+              </g>
+            </svg>
+            <div class="map-overlay map-overlay--coords">36.998°N, 129.165°E</div>
+            <div class="map-legend-inline">
+              <span><i class="dot dot--shallow"></i>0–3m</span>
+              <span><i class="dot dot--mid"></i>3–8m</span>
+              <span><i class="dot dot--deep"></i>8m+</span>
+            </div>
+          </div>
+
+          <!-- Depth -->
+          <div class="depth-section">
+            <h3 class="depth-section__title">깊이 프로파일</h3>
+            <svg class="depth-chart" viewBox="0 0 320 140" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="depthFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.4"/>
+                  <stop offset="100%" stop-color="#0c4a6e" stop-opacity="0.8"/>
+                </linearGradient>
+              </defs>
+              <g stroke="#334155" stroke-width="0.5" opacity="0.5">
+                <line x1="32" y1="15" x2="32" y2="115"/>
+                <line x1="32" y1="115" x2="300" y2="115"/>
+                <line x1="32" y1="45" x2="300" y2="45" stroke-dasharray="3"/>
+                <line x1="32" y1="75" x2="300" y2="75" stroke-dasharray="3"/>
+              </g>
+              <text x="6" y="48" fill="#64748b" font-size="8" font-family="JetBrains Mono">8m</text>
+              <text x="6" y="78" fill="#64748b" font-size="8" font-family="JetBrains Mono">5m</text>
+              <text x="6" y="108" fill="#64748b" font-size="8" font-family="JetBrains Mono">2m</text>
+              <path d="M32,100 L80,92 L140,78 L200,62 L260,55 L300,60 L300,115 L32,115 Z"
+                fill="url(#depthFill)" stroke="#22d3ee" stroke-width="1.5"/>
+              <circle cx="260" cy="55" r="3.5" fill="#fbbf24"/>
+            </svg>
+            <div class="depth-pills">
+              <div class="depth-pill"><span>평균</span><strong>4.2m</strong></div>
+              <div class="depth-pill"><span>최대</span><strong>7.8m</strong></div>
+              <div class="depth-pill"><span>수면</span><strong>18%</strong></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Session -->
+        <section class="section-card" aria-labelledby="session-heading">
+          <div class="section-card__head">
+            <h2 id="session-heading" class="section-card__title">세션 상세</h2>
+          </div>
+          <ul class="detail-list">
+            <li><span>시작</span><strong>13:49:42</strong></li>
+            <li><span>종료</span><strong>14:32:00</strong></li>
+            <li><span>영법</span><strong>자유형 (크롤)</strong></li>
+            <li><span>장치</span><strong class="mono">OCEAN-PEDO-A7F2</strong></li>
+            <li><span>샘플링</span><strong>50 Hz · IMU</strong></li>
+            <li><span>연결</span><strong>Bluetooth → WiFi</strong></li>
+          </ul>
+        </section>
+
+        <!-- Segment analysis -->
+        <section class="section-card" aria-labelledby="segment-heading">
+          <div class="section-card__head">
+            <h2 id="segment-heading" class="section-card__title">구간별 분석</h2>
+          </div>
+          <div class="segment-list">
+            <article class="segment-card">
+              <div class="segment-card__head">
+                <span class="segment-card__range">0 – 400m</span>
+                <span class="segment-card__depth">1.2 – 3.1m</span>
+              </div>
+              <div class="segment-card__stats">
+                <div><span>312</span><small>스트로크</small></div>
+                <div><span>443m</span><small>거리</small></div>
+                <div><span>28</span><small>SPM</small></div>
+              </div>
+            </article>
+            <article class="segment-card">
+              <div class="segment-card__head">
+                <span class="segment-card__range">400 – 800m</span>
+                <span class="segment-card__depth">3.0 – 5.8m</span>
+              </div>
+              <div class="segment-card__stats">
+                <div><span>298</span><small>스트로크</small></div>
+                <div><span>423m</span><small>거리</small></div>
+                <div><span>26</span><small>SPM</small></div>
+              </div>
+            </article>
+            <article class="segment-card">
+              <div class="segment-card__head">
+                <span class="segment-card__range">800 – 1200m</span>
+                <span class="segment-card__depth">4.5 – 7.8m</span>
+              </div>
+              <div class="segment-card__stats">
+                <div><span>334</span><small>스트로크</small></div>
+                <div><span>474m</span><small>거리</small></div>
+                <div><span>29</span><small>SPM</small></div>
+              </div>
+            </article>
+            <article class="segment-card">
+              <div class="segment-card__head">
+                <span class="segment-card__range">1200 – 1823m</span>
+                <span class="segment-card__depth">3.2 – 6.5m</span>
+              </div>
+              <div class="segment-card__stats">
+                <div><span>340</span><small>스트로크</small></div>
+                <div><span>483m</span><small>거리</small></div>
+                <div><span>27</span><small>SPM</small></div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <p class="screen-footer">바다 만보기 · 가속도·자이로스코프 기반</p>
+      </main>
+
+      <!-- Bottom tab bar -->
+      <nav class="tab-bar" aria-label="하단 메뉴">
+        <a class="tab-bar__item tab-bar__item--active" href="#">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 01-1 1H4a1 1 0 01-1-1V9.5z"/><path d="M9 21V12h6v9"/></svg>
+          <span>홈</span>
+        </a>
+        <a class="tab-bar__item" href="#">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span>경로</span>
+        </a>
+        <a class="tab-bar__item" href="#">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="9"/></svg>
+          <span>기록</span>
+        </a>
+        <a class="tab-bar__item" href="#">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+          <span>설정</span>
+        </a>
+      </nav>
+
+      <div class="home-indicator" aria-hidden="true"></div>
+    </div>
+  </div>
+</body>
+</html>
