@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IMU 실시간 가속도</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .imu-page { padding: 16px; max-width: 960px; margin: 0 auto; }
+    .imu-head { margin-bottom: 16px; }
+    .imu-head h1 { font-size: 1.25rem; margin-bottom: 6px; }
+    .imu-head p { font-size: 0.8125rem; color: var(--text-dim); line-height: 1.5; }
+    .back-link { display: inline-block; margin-bottom: 12px; color: var(--accent-cyan); font-size: 0.875rem; text-decoration: none; }
+    .imu-stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .imu-stat {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .imu-stat__v {
+      font-family: var(--font-mono);
+      font-size: 1rem;
+      font-weight: 600;
+    }
+    .imu-stat__l { font-size: 0.7rem; color: var(--text-dim); margin-top: 2px; }
+    .imu-status { font-size: 0.75rem; color: var(--text-dim); margin-bottom: 10px; }
+    .imu-status--ok { color: var(--accent-cyan); }
+    .imu-status--wait { color: #fbbf24; }
+    .chart-wrap {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+      margin-bottom: 12px;
+    }
+    .chart-wrap h2 {
+      font-size: 0.875rem;
+      font-weight: 600;
+      margin: 0 0 8px;
+    }
+    .chart-wrap canvas { width: 100%; display: block; height: 220px; }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      margin-top: 8px;
+    }
+    .legend span::before {
+      content: "";
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      margin-right: 6px;
+      vertical-align: -1px;
+    }
+    .lg-mag::before { background: #22d3ee; }
+    .lg-ax::before { background: #94a3b8; }
+    .lg-ay::before { background: #34d399; }
+    .lg-az::before { background: #a78bfa; }
+    .imu-note {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      line-height: 1.5;
+      margin-top: 8px;
+    }
+    @media (max-width: 560px) {
+      .imu-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <div class="imu-page">
+    <a class="back-link" href="/">← 대시보드</a>
+    <div class="imu-head">
+      <h1>실시간 가속도</h1>
+      <p>HC-06 Serial Bridge가 서버로 중계하는 ax / ay / az / |a| 를 시간에 따라 그립니다.</p>
+    </div>
+    <div class="imu-status" id="status">서버 연결 확인 중…</div>
+    <div class="imu-stats">
+      <div class="imu-stat"><div class="imu-stat__v" id="v-mag">—</div><div class="imu-stat__l">|a| (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-ax">—</div><div class="imu-stat__l">ax (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-ay">—</div><div class="imu-stat__l">ay (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-az">—</div><div class="imu-stat__l">az (g)</div></div>
+    </div>
+    <div class="chart-wrap">
+      <h2>|a| magnitude</h2>
+      <canvas id="magChart" width="900" height="220"></canvas>
+    </div>
+    <div class="chart-wrap">
+      <h2>Per-axis</h2>
+      <canvas id="axisChart" width="900" height="220"></canvas>
+      <div class="legend">
+        <span class="lg-ax">ax</span>
+        <span class="lg-ay">ay</span>
+        <span class="lg-az">az</span>
+        <span class="lg-mag">|a|</span>
+      </div>
+    </div>
+    <p class="imu-note">
+      <a href="/serial-bridge.html">Serial Bridge</a> 탭이 연결돼 있어야 합니다.
+      Bridge를 닫으면 중계가 멈춥니다 — Bridge는 열어 두고 이 페이지는 새 탭으로 여세요.
+    </p>
+  </div>
+  <script>
+    const MAX_POINTS = 300;
+    let points = [];
+    let lastUpdatedAt = 0;
+
+    const statusEl = document.getElementById("status");
+    const magCanvas = document.getElementById("magChart");
+    const axisCanvas = document.getElementById("axisChart");
+    const magCtx = magCanvas.getContext("2d");
+    const axisCtx = axisCanvas.getContext("2d");
+
+    function fmt(n) {
+      return Number.isFinite(n) ? n.toFixed(3) : "—";
+    }
+
+    function resizeCanvas(canvas) {
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { w, h, ctx };
+    }
+
+    function drawSeries(canvas, series, yMin, yMax) {
+      const { w, h, ctx } = resizeCanvas(canvas);
+      const pad = { l: 40, r: 10, t: 10, b: 24 };
+      ctx.clearRect(0, 0, w, h);
+
+      const styles = getComputedStyle(document.body);
+      const grid = styles.getPropertyValue("--border").trim() || "#334155";
+      const text = styles.getPropertyValue("--text-dim").trim() || "#94a3b8";
+
+      ctx.strokeStyle = grid;
+      ctx.lineWidth = 1;
+      const yTicks = 4;
+      for (let i = 0; i <= yTicks; i++) {
+        const v = yMin + ((yMax - yMin) * i) / yTicks;
+        const y = pad.t + (1 - (v - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+        ctx.beginPath();
+        ctx.moveTo(pad.l, y);
+        ctx.lineTo(w - pad.r, y);
+        ctx.stroke();
+        ctx.fillStyle = text;
+        ctx.font = "11px monospace";
+        ctx.textAlign = "right";
+        ctx.fillText(v.toFixed(1), pad.l - 6, y + 3);
+      }
+
+      if (points.length < 2) return;
+      const t0 = points[0].t;
+      const t1 = points[points.length - 1].t;
+      const span = Math.max(t1 - t0, 1);
+
+      for (const s of series) {
+        ctx.beginPath();
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = s.width || 1.5;
+        points.forEach((p, i) => {
+          const x = pad.l + ((p.t - t0) / span) * (w - pad.l - pad.r);
+          const y = pad.t + (1 - (s.y(p) - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = text;
+      ctx.font = "11px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText("time →", pad.l, h - 6);
+      const secs = ((t1 - t0) / 1000).toFixed(1);
+      ctx.textAlign = "right";
+      ctx.fillText(secs + " s window", w - pad.r, h - 6);
+    }
+
+    function redraw() {
+      drawSeries(
+        magCanvas,
+        [{ color: "#22d3ee", width: 2, y: (p) => p.mag }],
+        0,
+        2.5
+      );
+      drawSeries(
+        axisCanvas,
+        [
+          { color: "#94a3b8", y: (p) => p.ax },
+          { color: "#34d399", y: (p) => p.ay },
+          { color: "#a78bfa", y: (p) => p.az },
+        ],
+        -1.5,
+        2.2
+      );
+    }
+
+    function applySamples(samples, updatedAt) {
+      if (!Array.isArray(samples) || !samples.length) {
+        statusEl.textContent = "대기 중 — 보드가 /api/imu/live 로 샘플을 보내면 그래프가 채워집니다";
+        statusEl.className = "imu-status imu-status--wait";
+        return;
+      }
+      points = samples.slice(-MAX_POINTS);
+      lastUpdatedAt = updatedAt || Date.now();
+      const last = points[points.length - 1];
+      document.getElementById("v-mag").textContent = fmt(last.mag);
+      document.getElementById("v-ax").textContent = fmt(last.ax);
+      document.getElementById("v-ay").textContent = fmt(last.ay);
+      document.getElementById("v-az").textContent = fmt(last.az);
+      const age = Math.max(0, Math.round((Date.now() - lastUpdatedAt) / 1000));
+      statusEl.textContent = `수신 중 · ${points.length} pts · 마지막 갱신 ${age}s 전`;
+      statusEl.className = "imu-status imu-status--ok";
+      redraw();
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch("/api/imu/live", { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        applySamples(data.samples, data.updatedAt);
+      } catch (err) {
+        statusEl.textContent = "서버 오류: " + err.message;
+        statusEl.className = "imu-status";
+      }
+    }
+
+    window.addEventListener("resize", redraw);
+    poll();
+    setInterval(poll, 250);
+  </script>
+</body>
+</html>

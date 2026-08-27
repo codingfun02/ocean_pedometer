@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BLE 연결 테스트</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0a1628; color: #e0e8f0;
+      display: flex; justify-content: center; align-items: center;
+      min-height: 100vh; padding: 20px;
+    }
+    .card {
+      background: #12203a; border-radius: 16px; padding: 32px;
+      max-width: 400px; width: 100%; text-align: center;
+      box-shadow: 0 4px 24px rgba(0,0,0,.4);
+    }
+    h1 { font-size: 1.3rem; margin-bottom: 8px; }
+    .sub { color: #7a8ea8; font-size: .85rem; margin-bottom: 24px; }
+    .status {
+      display: inline-block; padding: 6px 16px; border-radius: 20px;
+      font-size: .85rem; margin-bottom: 20px;
+    }
+    .status.off { background: #2a1a1a; color: #f87171; }
+    .status.on  { background: #0a2a1a; color: #4ade80; }
+    .value {
+      font-size: 3rem; font-weight: 700; color: #60a5fa;
+      margin: 16px 0;
+    }
+    .label { color: #7a8ea8; font-size: .8rem; }
+    button {
+      margin-top: 24px; padding: 12px 32px;
+      background: #2563eb; color: #fff; border: none;
+      border-radius: 10px; font-size: 1rem; cursor: pointer;
+      transition: background .2s;
+    }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #334155; cursor: not-allowed; }
+    .log {
+      margin-top: 20px; text-align: left;
+      background: #0a1420; border-radius: 8px; padding: 12px;
+      font-size: .75rem; color: #94a3b8;
+      max-height: 150px; overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>바다 만보기 BLE 테스트 (ESP32 보관용)</h1>
+    <p class="sub">
+      Nano ESP32 Web Bluetooth 전용.
+      현재 하드웨어(Nano + HC-06)는
+      <a href="/serial-bridge.html" style="color:#60a5fa">Serial Bridge</a>를 사용하세요.
+    </p>
+
+    <div class="status off" id="status">연결 안 됨</div>
+
+    <div class="value" id="value">—</div>
+    <div class="label">수신 카운터</div>
+
+    <button id="connectBtn" onclick="connectBLE()">BLE 연결</button>
+
+    <div class="log" id="log"></div>
+  </div>
+
+  <script>
+    const SERVICE_UUID = "12345678-1234-1234-1234-123456789abc";
+    const CHAR_UUID    = "abcd1234-ab12-cd34-ef56-123456789abc";
+
+    let device, characteristic;
+
+    function log(msg) {
+      const el = document.getElementById("log");
+      const t = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+      el.textContent += `[${t}] ${msg}\n`;
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function setStatus(connected) {
+      const el = document.getElementById("status");
+      el.className = "status " + (connected ? "on" : "off");
+      el.textContent = connected ? "연결됨" : "연결 안 됨";
+      document.getElementById("connectBtn").disabled = connected;
+    }
+
+    async function connectBLE() {
+      try {
+        log("장치 검색 중...");
+        device = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [SERVICE_UUID] }],
+        });
+        log("장치 선택: " + device.name);
+
+        device.addEventListener("gattserverdisconnected", () => {
+          setStatus(false);
+          log("연결 끊어짐");
+          document.getElementById("value").textContent = "—";
+        });
+
+        const server = await device.gatt.connect();
+        log("GATT 연결 완료");
+
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        characteristic = await service.getCharacteristic(CHAR_UUID);
+
+        await characteristic.startNotifications();
+        characteristic.addEventListener("characteristicvaluechanged", (e) => {
+          const val = new TextDecoder().decode(e.target.value);
+          document.getElementById("value").textContent = val;
+        });
+
+        setStatus(true);
+        log("Notify 수신 시작");
+      } catch (err) {
+        log("오류: " + err.message);
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HC-06 Serial Bridge — Ocean Pedometer</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .page { padding: 16px; max-width: 960px; margin: 0 auto; }
+    .back-link { display: inline-block; margin-bottom: 12px; color: var(--accent-cyan); font-size: 0.875rem; text-decoration: none; }
+    h1 { font-size: 1.25rem; margin-bottom: 6px; }
+    .sub { font-size: 0.8125rem; color: var(--text-dim); margin-bottom: 16px; line-height: 1.5; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .status { font-size: 0.8125rem; margin-bottom: 10px; }
+    .status.on { color: var(--accent-cyan); }
+    .status.off { color: #fbbf24; }
+    .log {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; font-size: 0.75rem; color: var(--text-dim);
+      max-height: 160px; overflow: auto; font-family: var(--font-mono); white-space: pre-wrap;
+    }
+    .note { font-size: 0.75rem; color: var(--text-dim); margin-top: 12px; line-height: 1.5; }
+    .warn {
+      font-size: 0.8125rem; color: #fbbf24; background: rgba(251, 191, 36, 0.08);
+      border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 8px;
+      padding: 10px 12px; margin-bottom: 14px; line-height: 1.45;
+    }
+    label.cfg { font-size: 0.75rem; color: var(--text-dim); display: block; margin-bottom: 8px; }
+    label.cfg input { display: block; width: 100%; margin-top: 4px; padding: 8px; }
+    .imu-stats {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0 10px;
+    }
+    .imu-stat {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    }
+    .imu-stat__v { font-family: var(--font-mono); font-size: 1rem; font-weight: 600; }
+    .imu-stat__l { font-size: 0.7rem; color: var(--text-dim); margin-top: 2px; }
+    .chart-wrap {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; margin-bottom: 10px;
+    }
+    .chart-wrap h2 { font-size: 0.875rem; font-weight: 600; margin: 0 0 8px; }
+    .chart-wrap canvas { width: 100%; display: block; height: 180px; }
+    @media (max-width: 560px) {
+      .imu-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <a class="back-link" href="/">← 대시보드</a>
+    <h1>HC-06 Serial Bridge</h1>
+    <p class="sub">
+      Chrome <strong>Web Serial</strong>로 Arduino Nano + HC-06에 연결합니다.
+      <strong>제품</strong> 펌웨어(<code>ocean_pedometer.ino</code>)는 TELEM/SOS,
+      <strong>학습</strong>(<code>imu_logger/</code>)은 IMU/CSV용입니다. 목적에 맞는 스케치만 업로드하세요.
+    </p>
+    <p class="warn">
+      이 탭을 유지하세요. 그래프는 아래 차트 또는 <strong>새 탭</strong> 실시간 그래프에서 봅니다.
+    </p>
+
+    <label class="cfg">Device Id
+      <input id="deviceId" value="OCEAN-PEDO-A7F2" />
+    </label>
+    <label class="cfg">Device Secret
+      <input id="deviceSecret" value="ocean-proto-secret" />
+    </label>
+
+    <div class="status off" id="status">연결 안 됨</div>
+    <div class="row">
+      <button type="button" class="btn" id="btnConnect">시리얼 연결</button>
+      <button type="button" class="btn" id="btnDisconnect">끊기</button>
+      <button type="button" class="btn" id="btnRecord" disabled>Record ON</button>
+      <button type="button" class="btn" id="btnStop" disabled>Record OFF</button>
+      <a class="btn" href="/imu-live.html" target="_blank" rel="noopener"
+         style="text-decoration:none;text-align:center">실시간 그래프 (새 탭)</a>
+    </div>
+
+    <div class="imu-stats">
+      <div class="imu-stat"><div class="imu-stat__v" id="v-mag">—</div><div class="imu-stat__l">|a| (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-ax">—</div><div class="imu-stat__l">ax (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-ay">—</div><div class="imu-stat__l">ay (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-az">—</div><div class="imu-stat__l">az (g)</div></div>
+    </div>
+    <div class="chart-wrap">
+      <h2>실시간 |a| (이 탭)</h2>
+      <canvas id="magChart" width="900" height="180"></canvas>
+    </div>
+
+    <div class="log" id="log"></div>
+    <p class="note">
+      배선: HC-06 TX→Nano D10, RX←D11 (5V→3.3V 분압 권장), 9600 baud.<br />
+      IMU → 차트 + <code>/api/imu/live</code>. Record ON 시 CSV. TELEM/SOS → 세션·알림.
+    </p>
+  </div>
+  <script>
+    const MAGIC = 0x4f;
+    const IMU_SAMPLE = 0x01;
+    const TELEM = 0x10;
+    const SOS = 0x11;
+    const STATUS = 0x20;
+    const CMD_RECORD_ON = 0x01;
+    const CMD_RECORD_OFF = 0x02;
+    const CMD_PING = 0x04;
+    const LABELS = ["idle", "freestyle", "backstroke", "breaststroke", "butterfly"];
+    const FRAME_LEN = { [IMU_SAMPLE]: 20, [TELEM]: 18, [SOS]: 11, [STATUS]: 10 };
+
+    let port = null;
+    let writer = null;
+    let readAbort = false;
+    let recordingId = null;
+    let boardRecording = false;
+    let sessionId = null;
+    let liveBuf = [];
+    let sampleBuf = [];
+    let flushTimer = null;
+    let uploadedCount = 0;
+    let chartPoints = [];
+    let chartDirty = false;
+    const MAX_CHART = 300;
+    let acc = [];
+    let imuRxCount = 0;
+    let lastImuLogMs = 0;
+    let currentLabel = "idle";
+
+    const logEl = document.getElementById("log");
+    const statusEl = document.getElementById("status");
+    const magCanvas = document.getElementById("magChart");
+
+    function log(msg) {
+      const t = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+      logEl.textContent += `[${t}] ${msg}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function fmt(n) {
+      return Number.isFinite(n) ? n.toFixed(3) : "—";
+    }
+
+    function headers() {
+      return {
+        "Content-Type": "application/json",
+        "X-Device-Id": document.getElementById("deviceId").value.trim(),
+        "X-Device-Secret": document.getElementById("deviceSecret").value.trim(),
+      };
+    }
+
+    function u16(dv, o) { return dv.getUint16(o, true); }
+    function i16(dv, o) { return dv.getInt16(o, true); }
+    function u32(dv, o) { return dv.getUint32(o, true); }
+
+    function setConnected(on) {
+      statusEl.className = "status " + (on ? "on" : "off");
+      statusEl.textContent = on ? "시리얼 연결됨 (HC-06)" : "연결 안 됨";
+      document.getElementById("btnConnect").disabled = on;
+      document.getElementById("btnRecord").disabled = !on;
+      document.getElementById("btnStop").disabled = !on;
+    }
+
+    function pushChartSample(sample) {
+      const mag = Math.sqrt(sample.ax * sample.ax + sample.ay * sample.ay + sample.az * sample.az);
+      chartPoints.push({ t: sample.t, ax: sample.ax, ay: sample.ay, az: sample.az, mag });
+      if (chartPoints.length > MAX_CHART) chartPoints.shift();
+      document.getElementById("v-mag").textContent = fmt(mag);
+      document.getElementById("v-ax").textContent = fmt(sample.ax);
+      document.getElementById("v-ay").textContent = fmt(sample.ay);
+      document.getElementById("v-az").textContent = fmt(sample.az);
+      chartDirty = true;
+    }
+
+    function drawChart() {
+      if (!magCanvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = magCanvas.clientWidth;
+      const h = magCanvas.clientHeight;
+      magCanvas.width = Math.round(w * dpr);
+      magCanvas.height = Math.round(h * dpr);
+      const ctx = magCanvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const pad = { l: 36, r: 8, t: 8, b: 20 };
+      ctx.clearRect(0, 0, w, h);
+      const styles = getComputedStyle(document.body);
+      const grid = styles.getPropertyValue("--border").trim() || "#334155";
+      const text = styles.getPropertyValue("--text-dim").trim() || "#94a3b8";
+      const yMin = 0, yMax = 2.5;
+      ctx.strokeStyle = grid;
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const v = yMin + ((yMax - yMin) * i) / 4;
+        const y = pad.t + (1 - (v - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+        ctx.beginPath();
+        ctx.moveTo(pad.l, y);
+        ctx.lineTo(w - pad.r, y);
+        ctx.stroke();
+        ctx.fillStyle = text;
+        ctx.font = "11px monospace";
+        ctx.textAlign = "right";
+        ctx.fillText(v.toFixed(1), pad.l - 4, y + 3);
+      }
+      if (chartPoints.length < 2) return;
+      const t0 = chartPoints[0].t;
+      const t1 = chartPoints[chartPoints.length - 1].t;
+      const span = Math.max(t1 - t0, 1);
+      ctx.beginPath();
+      ctx.strokeStyle = "#22d3ee";
+      ctx.lineWidth = 2;
+      chartPoints.forEach((p, i) => {
+        const x = pad.l + ((p.t - t0) / span) * (w - pad.l - pad.r);
+        const y = pad.t + (1 - (p.mag - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    setInterval(() => {
+      if (!chartDirty) return;
+      chartDirty = false;
+      drawChart();
+    }, 100);
+    window.addEventListener("resize", () => { chartDirty = true; });
+
+    async function writeCmd(type, extraBytes = []) {
+      if (!writer) return;
+      await writer.write(new Uint8Array([type, ...extraBytes]));
+    }
+
+    async function ensureSession() {
+      if (sessionId) return sessionId;
+      const res = await fetch("/api/sessions", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ locationLabel: "HC-06 open water" }),
+      });
+      const data = await res.json();
+      sessionId = data.id;
+      log("session " + sessionId);
+      return sessionId;
+    }
+
+    async function ensureRecording(label) {
+      if (recordingId) return recordingId;
+      try {
+        const res = await fetch("/api/imu/recordings", {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({ label: label || "idle" }),
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        recordingId = data.id;
+        uploadedCount = 0;
+        log("CSV recording start " + recordingId);
+        return recordingId;
+      } catch (e) {
+        log("CSV start fail: " + e.message);
+        throw e;
+      }
+    }
+
+    async function endRecording() {
+      if (!recordingId) return;
+      try {
+        await flushSamples(true);
+        await fetch("/api/imu/recordings/" + recordingId + "/end", {
+          method: "PATCH",
+          headers: headers(),
+          body: "{}",
+        });
+        log("CSV recording end " + recordingId);
+      } catch (e) {
+        log("CSV end fail: " + e.message);
+      } finally {
+        recordingId = null;
+        uploadedCount = 0;
+      }
+    }
+
+    async function flushLive() {
+      if (!liveBuf.length) return;
+      const samples = liveBuf.splice(0, liveBuf.length);
+      try {
+        await fetch("/api/imu/live", {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({ samples }),
+        });
+      } catch (e) {
+        log("live post fail: " + e.message);
+      }
+    }
+
+    async function flushSamples(force) {
+      if (!recordingId || (!force && sampleBuf.length < 10)) return;
+      const samples = sampleBuf.splice(0, sampleBuf.length);
+      if (!samples.length) return;
+      try {
+        const res = await fetch("/api/imu/recordings/" + recordingId + "/samples", {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({ samples }),
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json().catch(() => ({}));
+        uploadedCount = data.sampleCount != null ? data.sampleCount : uploadedCount + samples.length;
+        log("CSV +" + samples.length + " → uploaded=" + uploadedCount);
+      } catch (e) {
+        log("CSV samples fail: " + e.message);
+        sampleBuf.unshift(...samples);
+      }
+    }
+
+    function scheduleFlush() {
+      if (flushTimer) return;
+      flushTimer = setTimeout(async () => {
+        flushTimer = null;
+        await flushLive();
+        await flushSamples(false);
+      }, 200);
+    }
+
+    function onFrame(buf) {
+      if (buf.byteLength < 8) return;
+      const dv = new DataView(buf);
+      if (dv.getUint8(0) !== MAGIC) return;
+      const type = dv.getUint8(1);
+      const t = u32(dv, 4);
+
+      if (type === IMU_SAMPLE && buf.byteLength >= 20) {
+        const sample = {
+          t,
+          ax: i16(dv, 8) / 1000,
+          ay: i16(dv, 10) / 1000,
+          az: i16(dv, 12) / 1000,
+          gx: i16(dv, 14) / 10,
+          gy: i16(dv, 16) / 10,
+          gz: i16(dv, 18) / 10,
+        };
+        liveBuf.push(sample);
+        pushChartSample(sample);
+        if (boardRecording || recordingId) {
+          sampleBuf.push({ ...sample, label: currentLabel });
+        }
+        imuRxCount++;
+        const now = Date.now();
+        if (now - lastImuLogMs >= 2000) {
+          log(`IMU rx ~${Math.round((imuRxCount * 1000) / Math.max(1, now - lastImuLogMs))} Hz ax=${sample.ax.toFixed(2)}`);
+          imuRxCount = 0;
+          lastImuLogMs = now;
+        }
+        scheduleFlush();
+        return;
+      }
+
+      if (type === TELEM && buf.byteLength >= 18) {
+        const strokesDelta = u16(dv, 8);
+        const tempC = i16(dv, 12) / 10;
+        const x = i16(dv, 14) / 100;
+        const y = i16(dv, 16) / 100;
+        Promise.resolve()
+          .then(async () => {
+            const sid = await ensureSession();
+            await fetch("/api/sessions/" + sid + "/telemetry", {
+              method: "POST",
+              headers: headers(),
+              body: JSON.stringify({
+                strokesDelta,
+                headingDeg: i16(dv, 10),
+                pathDelta: [{ x, y }],
+                tempC,
+              }),
+            });
+            log(`telem Δstrokes=${strokesDelta} temp=${tempC}`);
+          })
+          .catch((e) => log("telem fail: " + e.message));
+        return;
+      }
+
+      if (type === SOS && buf.byteLength >= 9) {
+        const reason = dv.getUint8(8);
+        const tempC = buf.byteLength >= 11 ? i16(dv, 9) / 10 : 0;
+        const SOS_MAP = {
+          0: { type: "sound", message: "사운드 센서 임계 초과 (구조 요청)" },
+          1: { type: "hypothermia", message: "체온 35°C 미만 10초 이상 (구조 요청)" },
+          2: { type: "inactivity", message: "동작 멈춤 30초 이상 (구조 요청)" },
+        };
+        const mapped = SOS_MAP[reason] || SOS_MAP[0];
+        Promise.resolve()
+          .then(async () => {
+            const sid = await ensureSession();
+            await fetch("/api/alerts", {
+              method: "POST",
+              headers: headers(),
+              body: JSON.stringify({ sessionId: sid, type: mapped.type, tempC, message: mapped.message }),
+            });
+            log(`SOS ${mapped.type} temp=${tempC}`);
+          })
+          .catch((e) => log("SOS fail: " + e.message));
+        return;
+      }
+
+      if (type === STATUS && buf.byteLength >= 10) {
+        const flags = dv.getUint8(8);
+        currentLabel = LABELS[dv.getUint8(9)] || "idle";
+        const was = boardRecording;
+        boardRecording = !!(flags & 0x01);
+        log(`status recording=${boardRecording} label=${currentLabel}`);
+        Promise.resolve()
+          .then(async () => {
+            if (boardRecording && !was) await ensureRecording(currentLabel);
+            if (!boardRecording && was) await endRecording();
+          })
+          .catch((e) => log("status fail: " + e.message));
+      }
+    }
+
+    function pumpBytes(chunk) {
+      for (let i = 0; i < chunk.length; i++) acc.push(chunk[i]);
+      while (acc.length >= 8) {
+        if (acc[0] !== MAGIC) {
+          acc.shift();
+          continue;
+        }
+        const need = FRAME_LEN[acc[1]];
+        if (!need) {
+          acc.shift();
+          continue;
+        }
+        if (acc.length < need) return;
+        const frame = new Uint8Array(acc.splice(0, need));
+        onFrame(frame.buffer);
+      }
+    }
+
+    async function readLoop() {
+      if (!port || !port.readable) return;
+      const reader = port.readable.getReader();
+      try {
+        while (!readAbort) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value && value.length) pumpBytes(value);
+        }
+      } catch (e) {
+        if (!readAbort) log("read error: " + e.message);
+      } finally {
+        try { reader.releaseLock(); } catch (_) {}
+      }
+    }
+
+    async function connect() {
+      try {
+        if (!navigator.serial) {
+          log("Web Serial 없음 — Chrome/Edge (데스크톱)를 사용하세요.");
+          return;
+        }
+        log("포트 선택… HC-06 / 9600 baud");
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 9600 });
+        writer = port.writable.getWriter();
+        readAbort = false;
+        setConnected(true);
+        log("연결됨 — 이 탭을 유지하세요.");
+        writeCmd(CMD_PING);
+        ensureSession().catch((e) => log(e.message));
+        readLoop();
+      } catch (err) {
+        const msg = String(err && err.message ? err.message : err);
+        if (/cancel/i.test(msg)) log("연결 취소됨");
+        else log("오류: " + msg);
+        setConnected(false);
+      }
+    }
+
+    async function disconnect() {
+      readAbort = true;
+      if (recordingId) {
+        try { await endRecording(); } catch (_) {}
+      }
+      try { if (writer) { writer.releaseLock(); writer = null; } } catch (_) {}
+      try { if (port) await port.close(); } catch (_) {}
+      port = null;
+      acc = [];
+      setConnected(false);
+      log("연결 종료");
+    }
+
+    document.getElementById("btnConnect").onclick = connect;
+    document.getElementById("btnDisconnect").onclick = () => disconnect();
+    document.getElementById("btnRecord").onclick = async () => {
+      await writeCmd(CMD_RECORD_ON);
+      try {
+        await ensureRecording(currentLabel);
+        boardRecording = true;
+        log("Record ON");
+      } catch (e) {
+        log("Record ON fail: " + e.message);
+      }
+    };
+    document.getElementById("btnStop").onclick = async () => {
+      await writeCmd(CMD_RECORD_OFF);
+      boardRecording = false;
+      await endRecording();
+      log("Record OFF");
+    };
+
+    if (!navigator.serial) {
+      log("Web Serial 없음 — Chrome/Edge 데스크톱에서 여세요.");
+    }
+  </script>
+</body>
+</html>

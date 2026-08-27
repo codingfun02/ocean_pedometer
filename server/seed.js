@@ -19,9 +19,9 @@ async function seed() {
     user = await User.create({
       name: "수영자",
       heightCm: 172,
-      armLengthCm: 58,
+      armLengthCm: 172,
       strokeStyle: "freestyle",
-      strokeK: 1,
+      strokeK: 0.55,
       emergencyContacts: [
         { name: "보호자", phone: "010-1234-5678" },
         { name: "해운대 구조대", phone: "051-000-1195" },

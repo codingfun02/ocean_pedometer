@@ -32,11 +32,20 @@ router.post("/", deviceAuth, async (req, res) => {
     }).sort({ startedAt: -1 });
   }
 
-  const type = ["sound", "manual", "inactivity"].includes(req.body.type) ? req.body.type : "sound";
+  const ALLOWED = new Set(["sound", "manual", "inactivity", "hypothermia"]);
+  const type = ALLOWED.has(req.body.type) ? req.body.type : "sound";
   const occurredAt = req.body.t ? new Date(req.body.t) : new Date();
+
+  const defaultMessages = {
+    sound: "사운드 센서 임계 초과 (구조 요청)",
+    inactivity: "동작 멈춤 30초 이상 (구조 요청)",
+    hypothermia: "체온 35°C 미만 10초 이상 (구조 요청)",
+    manual: "수동 구조 요청",
+  };
   const message =
     req.body.message ||
-    `[바다 만보기] SOS (${type}). 장치 ${req.device.deviceId}. ${occurredAt.toLocaleString("ko-KR")}`;
+    `[바다 만보기] ${defaultMessages[type] || "SOS"}. 장치 ${req.device.deviceId}. ${occurredAt.toLocaleString("ko-KR")}` +
+      (req.body.tempC != null ? ` · 체온 ${Number(req.body.tempC).toFixed(1)}°C` : "");
 
   const sms = await notifyContacts(req.user.emergencyContacts, message);
 

@@ -1,4 +1,6 @@
 const {
+  estimateArmSpanCm,
+  resolveEfficiencyC,
   strokeLengthM,
   estimateDistanceM,
   pacePer100mSec,
@@ -6,9 +8,10 @@ const {
 } = require("../config/stroke");
 
 function applyStrokeMetrics(session, user) {
-  const k = user?.strokeK;
-  session.strokeLengthM = strokeLengthM(user.armLengthCm, k);
-  session.distanceM = estimateDistanceM(session.strokeCount, user.armLengthCm, k);
+  const armSpanCm = estimateArmSpanCm(user.heightCm);
+  const c = resolveEfficiencyC(user?.strokeK);
+  session.strokeLengthM = strokeLengthM(armSpanCm, c);
+  session.distanceM = estimateDistanceM(session.strokeCount, armSpanCm, c);
   return session;
 }
 
@@ -43,7 +46,7 @@ function sessionDto(session, user) {
       ? {
           name: user.name,
           heightCm: user.heightCm,
-          armLengthCm: user.armLengthCm,
+          armLengthCm: estimateArmSpanCm(user.heightCm),
           strokeK: user.strokeK,
         }
       : undefined,

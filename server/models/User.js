@@ -12,9 +12,11 @@ const userSchema = new mongoose.Schema(
   {
     name: { type: String, default: "수영자" },
     heightCm: { type: Number, required: true, min: 50, max: 250 },
-    armLengthCm: { type: Number, required: true, min: 20, max: 120 },
+    /** 양팔 길이(Arm Span) — 키로 추정해 저장 (Arm Span ≈ Height) */
+    armLengthCm: { type: Number, required: true, min: 50, max: 280 },
     strokeStyle: { type: String, default: "freestyle" },
-    strokeK: { type: Number, default: 1 },
+    /** 효율성 계수 C (SL = Arm Span × C) */
+    strokeK: { type: Number, default: 0.55, min: 0.3, max: 1.5 },
     emergencyContacts: { type: [contactSchema], default: [] },
   },
   { timestamps: true }

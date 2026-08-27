@@ -25,6 +25,23 @@ router.post("/", deviceAuth, async (req, res) => {
   res.status(201).json(sessionDto(session, req.user));
 });
 
+/** Dashboard: end every active swim session */
+router.post("/end-all", async (_req, res) => {
+  const active = await Session.find({ status: "active" });
+  const now = new Date();
+  let ended = 0;
+  for (const session of active) {
+    const user = await User.findById(session.user);
+    session.status = "done";
+    session.endedAt = now;
+    applyStrokeMetrics(session, user);
+    session.durationSec = durationSecOf(session);
+    await session.save();
+    ended += 1;
+  }
+  res.json({ ok: true, ended });
+});
+
 router.post("/:id/telemetry", deviceAuth, async (req, res) => {
   const session = await Session.findById(req.params.id);
   if (!session) return res.status(404).json({ error: "session not found" });

@@ -1,74 +1,67 @@
-# Arduino Nano WiFi HTTP 프로토콜
+# Arduino — Nano + HC-06
 
-서버와 **같은 WiFi**에 연결한 뒤 `http://<PC_IP>:3000` 으로 JSON을 보냅니다.
-보드: Arduino Nano ESP32 (`WiFi.h`) 또는 Nano 33 IoT (`WiFiNINA.h`).
+보드: **Arduino Nano (ATmega328P)** + **HC-06** (Bluetooth Classic SPP, **9600 baud**).
 
-공통 헤더:
+ESP32 구버전: [`esp32/`](esp32/)
+
+## 스케치 구분 (용량)
+
+ATmega328P 플래시가 작아서 **제품 / 학습 / 테스트**를 나눕니다. 동시에 올리지 말고 목적에 맞는 하나만 업로드하세요.
+
+| 스케치 | 용도 | 보내는 것 |
+|--------|------|-----------|
+| [`ocean_pedometer.ino`](ocean_pedometer.ino) | **제품** (수영·구조) | TELEM, SOS |
+| [`imu_logger/`](imu_logger/) | **학습** (CSV·영법) | IMU, STATUS |
+| [`hc06_test/`](hc06_test/) | BT 연결만 | 텍스트 `tick` |
+| `mlx90614_test/` `sound_sensor_test/` | 센서 단독 확인 | Serial만 |
+
+제품 스케치는 Adafruit 라이브러리·IMU 스트림·녹화·Simpson 경로·USB 명령 파서를 빼고 용량을 줄였습니다. 체온은 MLX90614 레지스터를 직접 읽습니다.
+
+## 배선
+
+| HC-06 | Nano |
+|-------|------|
+| VCC | 5V |
+| GND | GND |
+| TX | **D10** |
+| RX | **D11** (5V→3.3V 분압 권장) |
+
+I2C: MPU6050 (+ 제품이면 MLX90614) → **A4/A5**. 사운드 **A0**. 학습 녹화 버튼 **D4**.
+
+Chrome: HC-06 페어링 후 [`/serial-bridge.html`](http://localhost:3000/serial-bridge.html) (제품·학습) 또는 [`/hc06-test.html`](http://localhost:3000/hc06-test.html) (연결만).
+
+## 바이너리 프레임 (보드 → PC)
 
 ```
-Content-Type: application/json
-X-Device-Id: OCEAN-PEDO-A7F2
-X-Device-Secret: ocean-proto-secret
+u8  magic = 0x4F
+u8  type
+u16 seq  (LE)
+u32 t_ms (LE)
+…payload…
 ```
 
-`DEVICE_SECRET`은 서버 `.env`와 같아야 합니다.
+| type | name | payload | 누가 |
+|------|------|---------|------|
+| `0x01` | IMU_SAMPLE | `i16 ax,ay,az` (g×1000), `i16 gx,gy,gz` (°/s×10) | imu_logger |
+| `0x10` | TELEM | `u16 strokesDelta`, `i16 heading`, `i16 temp×10`, `i16 x×100`, `i16 y×100` | product |
+| `0x11` | SOS | `u8 reason`, `i16 temp×10` — 0 sound / 1 hypo / 2 inactive | product |
+| `0x20` | STATUS | `u8 flags` (bit0=recording), `u8 labelId` | imu_logger |
 
-## 1. 세션 시작
+제품 TELEM의 경로(x,y)는 용량상 항상 0입니다. 거리는 대시보드에서 스트로크×SL로 계산합니다.
 
-`POST /api/sessions`
+## PC → 보드 (학습용)
 
-```json
-{ "startedAt": "2026-06-19T04:49:42.000Z", "locationLabel": "해운대 해변", "tempC": 31.2 }
-```
+| type | payload | meaning |
+|------|---------|---------|
+| `0x01` | — | record on |
+| `0x02` | — | record off |
+| `0x03` | `u8 labelId` | 0 idle … 4 butterfly |
+| `0x04` | — | STATUS 요청 |
 
-응답 `id`를 이후 요청에 사용합니다.
+## 서버 API
 
-## 2. 텔레메트리 (2~5초마다)
+공통 헤더: `X-Device-Id`, `X-Device-Secret`.
 
-`POST /api/sessions/:id/telemetry`
-
-```json
-{
-  "deviceId": "OCEAN-PEDO-A7F2",
-  "t": "2026-06-19T05:10:00.000Z",
-  "strokesDelta": 12,
-  "headingDeg": 214,
-  "pathDelta": [{ "x": 1.2, "y": 0.4 }],
-  "tempC": 31.2
-}
-```
-
-- `strokesDelta`: 이번 구간에서 센 스트로크 수(가속도 피크).
-- `pathDelta`: Simpson 이중적분으로 구한 **상대 좌표(m)**. 드리프트가 크므로 거리의 주 값은 서버의 `스트로크 × 스트로크 길이`입니다.
-- 원시 IMU(50~100Hz)는 올리지 않습니다.
-
-## 3. 세션 종료
-
-`PATCH /api/sessions/:id/end`
-
-```json
-{ "endedAt": "2026-06-19T05:32:00.000Z", "tempC": 31.4 }
-```
-
-## 4. SOS (사운드 임계 즉시)
-
-`POST /api/alerts`
-
-```json
-{
-  "sessionId": "<id>",
-  "type": "sound",
-  "t": "2026-06-19T05:12:00.000Z",
-  "tempC": 31.2,
-  "message": "사운드 센서 임계 초과"
-}
-```
-
-서버가 프로필의 비상 연락처로 SMS를 보냅니다. 키가 없으면 목업으로 기록만 남깁니다.
-
-## 보드 측 처리
-
-1. MPU9250 50~100Hz 샘플 → `|a|` 저역 통과 → 피크 + 불응기(0.4s) = 스트로크.
-2. 짧은 구간에 Simpson 규칙으로 속도·위치 적분 후 `pathDelta`만 업로드.
-3. MPU9250 온도는 칩 온도입니다. 피부 온도는 별도 NTC/DS18B20.
-4. 마이크 아날로그 값이 `SOUND_THRESHOLD`를 `SOUND_HOLD_MS` 이상 넘으면 SOS.
+- `POST /api/sessions` · `POST /api/sessions/:id/telemetry`
+- `POST /api/alerts`
+- `POST /api/imu/live` · `/api/imu/recordings`

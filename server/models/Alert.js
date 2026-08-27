@@ -18,7 +18,7 @@ const alertSchema = new mongoose.Schema(
     user: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     type: {
       type: String,
-      enum: ["sound", "manual", "inactivity"],
+      enum: ["sound", "manual", "inactivity", "hypothermia"],
       default: "sound",
     },
     message: { type: String, default: "" },

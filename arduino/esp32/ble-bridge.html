@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BLE Bridge — Ocean Pedometer</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .page { padding: 16px; max-width: 960px; margin: 0 auto; }
+    .back-link { display: inline-block; margin-bottom: 12px; color: var(--accent-cyan); font-size: 0.875rem; text-decoration: none; }
+    h1 { font-size: 1.25rem; margin-bottom: 6px; }
+    .sub { font-size: 0.8125rem; color: var(--text-dim); margin-bottom: 16px; line-height: 1.5; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .status { font-size: 0.8125rem; margin-bottom: 10px; }
+    .status.on { color: var(--accent-cyan); }
+    .status.off { color: #fbbf24; }
+    .log {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; font-size: 0.75rem; color: var(--text-dim);
+      max-height: 160px; overflow: auto; font-family: var(--font-mono); white-space: pre-wrap;
+    }
+    .note { font-size: 0.75rem; color: var(--text-dim); margin-top: 12px; line-height: 1.5; }
+    .warn {
+      font-size: 0.8125rem; color: #fbbf24; background: rgba(251, 191, 36, 0.08);
+      border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 8px;
+      padding: 10px 12px; margin-bottom: 14px; line-height: 1.45;
+    }
+    label.cfg { font-size: 0.75rem; color: var(--text-dim); display: block; margin-bottom: 8px; }
+    label.cfg input { display: block; width: 100%; margin-top: 4px; padding: 8px; }
+    .imu-stats {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0 10px;
+    }
+    .imu-stat {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    }
+    .imu-stat__v { font-family: var(--font-mono); font-size: 1rem; font-weight: 600; }
+    .imu-stat__l { font-size: 0.7rem; color: var(--text-dim); margin-top: 2px; }
+    .chart-wrap {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; margin-bottom: 10px;
+    }
+    .chart-wrap h2 { font-size: 0.875rem; font-weight: 600; margin: 0 0 8px; }
+    .chart-wrap canvas { width: 100%; display: block; height: 180px; }
+    @media (max-width: 560px) {
+      .imu-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <a class="back-link" href="/">← 대시보드</a>
+    <h1>BLE Bridge</h1>
+    <p class="sub">
+      Chrome Web Bluetooth로 Nano ESP32(<code>OceanPedo</code>)에 연결합니다.
+      보드에서 <code>CONNECTION_METHOD 1</code>로 업로드한 뒤 Connect를 누르세요.
+    </p>
+    <p class="warn">
+      이 탭을 닫거나 다른 주소로 이동하면 BLE가 즉시 끊깁니다.
+      그래프는 아래 차트에서 보거나, <strong>새 탭</strong>으로만 여세요.
+    </p>
+
+    <label class="cfg">Device Id
+      <input id="deviceId" value="OCEAN-PEDO-A7F2" />
+    </label>
+    <label class="cfg">Device Secret
+      <input id="deviceSecret" value="ocean-proto-secret" />
+    </label>
+
+    <div class="status off" id="status">연결 안 됨</div>
+    <div class="row">
+      <button type="button" class="btn" id="btnConnect">BLE 연결</button>
+      <button type="button" class="btn" id="btnDisconnect">BLE 모두 끊기</button>
+      <button type="button" class="btn" id="btnRecord" disabled>Record ON</button>
+      <button type="button" class="btn" id="btnStop" disabled>Record OFF</button>
+      <a class="btn" href="/imu-live.html" target="_blank" rel="noopener"
+         style="text-decoration:none;text-align:center">실시간 그래프 (새 탭)</a>
+    </div>
+
+    <div class="imu-stats">
+      <div class="imu-stat"><div class="imu-stat__v" id="v-mag">—</div><div class="imu-stat__l">|a| (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-ax">—</div><div class="imu-stat__l">ax (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-ay">—</div><div class="imu-stat__l">ay (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-az">—</div><div class="imu-stat__l">az (g)</div></div>
+    </div>
+    <div class="chart-wrap">
+      <h2>실시간 |a| (이 탭 — BLE 유지)</h2>
+      <canvas id="magChart" width="900" height="180"></canvas>
+    </div>
+
+    <div class="log" id="log"></div>
+    <p class="note">
+      IMU → 실시간 차트 + <code>/api/imu/live</code>.
+      <strong>Record ON</strong>(또는 보드 D4 / <code>record on</code>) 시 CSV를
+      <code>ml/data/raw/</code>에 저장하고, 보드 Serial에 <code>CSV OK</code> ACK를 보냅니다.<br />
+      TELEM / SOS → 세션·알림 API. Chrome/Edge만 지원. 이 탭을 유지하세요.
+    </p>
+  </div>
+  <script>
+    const SERVICE_UUID = "12345678-1234-1234-1234-123456789abc";
+    const TX_UUID = "abcd1234-ab12-cd34-ef56-123456789abc";
+    const RX_UUID = "abcd1234-ab12-cd34-ef56-123456789abd";
+
+    const MAGIC = 0x4f;
+    const IMU_SAMPLE = 0x01;
+    const TELEM = 0x10;
+    const SOS = 0x11;
+    const STATUS = 0x20;
+    const CMD_RECORD_ON = 0x01;
+    const CMD_RECORD_OFF = 0x02;
+    const CMD_PING = 0x04;
+    const CMD_ACK_RECORD_START = 0x10;
+    const CMD_ACK_SAMPLES = 0x11;
+    const CMD_ACK_RECORD_END = 0x12;
+    const CMD_ACK_ERROR = 0x13;
+
+    const LABELS = ["idle", "freestyle", "backstroke", "breaststroke", "butterfly"];
+
+    let device, txChar, rxChar;
+    let recordingId = null;
+    let boardRecording = false;
+    let sessionId = null;
+    let liveBuf = [];
+    let sampleBuf = [];
+    let flushTimer = null;
+    let uploadedCount = 0;
+    let chartPoints = [];
+    let chartDirty = false;
+    const MAX_CHART = 300;
+    const knownDevices = new Set();
+
+    const logEl = document.getElementById("log");
+    const statusEl = document.getElementById("status");
+    const magCanvas = document.getElementById("magChart");
+
+    function log(msg) {
+      const t = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+      logEl.textContent += `[${t}] ${msg}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function fmt(n) {
+      return Number.isFinite(n) ? n.toFixed(3) : "—";
+    }
+
+    function pushChartSample(sample) {
+      const mag = Math.sqrt(sample.ax * sample.ax + sample.ay * sample.ay + sample.az * sample.az);
+      chartPoints.push({ t: sample.t, ax: sample.ax, ay: sample.ay, az: sample.az, mag });
+      if (chartPoints.length > MAX_CHART) chartPoints.shift();
+      document.getElementById("v-mag").textContent = fmt(mag);
+      document.getElementById("v-ax").textContent = fmt(sample.ax);
+      document.getElementById("v-ay").textContent = fmt(sample.ay);
+      document.getElementById("v-az").textContent = fmt(sample.az);
+      chartDirty = true;
+    }
+
+    function drawChart() {
+      if (!magCanvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = magCanvas.clientWidth;
+      const h = magCanvas.clientHeight;
+      magCanvas.width = Math.round(w * dpr);
+      magCanvas.height = Math.round(h * dpr);
+      const ctx = magCanvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const pad = { l: 36, r: 8, t: 8, b: 20 };
+      ctx.clearRect(0, 0, w, h);
+      const styles = getComputedStyle(document.body);
+      const grid = styles.getPropertyValue("--border").trim() || "#334155";
+      const text = styles.getPropertyValue("--text-dim").trim() || "#94a3b8";
+      const yMin = 0;
+      const yMax = 2.5;
+      ctx.strokeStyle = grid;
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const v = yMin + ((yMax - yMin) * i) / 4;
+        const y = pad.t + (1 - (v - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+        ctx.beginPath();
+        ctx.moveTo(pad.l, y);
+        ctx.lineTo(w - pad.r, y);
+        ctx.stroke();
+        ctx.fillStyle = text;
+        ctx.font = "11px monospace";
+        ctx.textAlign = "right";
+        ctx.fillText(v.toFixed(1), pad.l - 4, y + 3);
+      }
+      if (chartPoints.length < 2) return;
+      const t0 = chartPoints[0].t;
+      const t1 = chartPoints[chartPoints.length - 1].t;
+      const span = Math.max(t1 - t0, 1);
+      ctx.beginPath();
+      ctx.strokeStyle = "#22d3ee";
+      ctx.lineWidth = 2;
+      chartPoints.forEach((p, i) => {
+        const x = pad.l + ((p.t - t0) / span) * (w - pad.l - pad.r);
+        const y = pad.t + (1 - (p.mag - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    setInterval(() => {
+      if (!chartDirty) return;
+      chartDirty = false;
+      drawChart();
+    }, 100);
+    window.addEventListener("resize", () => { chartDirty = true; });
+
+    function headers() {
+      return {
+        "Content-Type": "application/json",
+        "X-Device-Id": document.getElementById("deviceId").value.trim(),
+        "X-Device-Secret": document.getElementById("deviceSecret").value.trim(),
+      };
+    }
+
+    function u16(dv, o) { return dv.getUint16(o, true); }
+    function i16(dv, o) { return dv.getInt16(o, true); }
+    function u32(dv, o) { return dv.getUint32(o, true); }
+
+    function setConnected(on) {
+      statusEl.className = "status " + (on ? "on" : "off");
+      statusEl.textContent = on ? "BLE 연결됨" : "연결 안 됨";
+      document.getElementById("btnConnect").disabled = on;
+      document.getElementById("btnRecord").disabled = !on;
+      document.getElementById("btnStop").disabled = !on;
+    }
+
+    function forgetLocalBle() {
+      txChar = null;
+      rxChar = null;
+      device = null;
+      boardRecording = false;
+      setConnected(false);
+    }
+
+    async function disconnectAll() {
+      log("BLE 연결 모두 끊는 중…");
+      if (recordingId) {
+        try {
+          await endRecording();
+        } catch (_) {
+          /* ignore */
+        }
+      }
+
+      const list = [];
+      if (device) list.push(device);
+      knownDevices.forEach((d) => list.push(d));
+      if (navigator.bluetooth && typeof navigator.bluetooth.getDevices === "function") {
+        try {
+          const granted = await navigator.bluetooth.getDevices();
+          granted.forEach((d) => list.push(d));
+          log("허용된 장치 " + granted.length + "개 확인");
+        } catch (e) {
+          log("getDevices 불가: " + e.message);
+        }
+      }
+
+      const seen = new Set();
+      let n = 0;
+      for (const d of list) {
+        if (!d || seen.has(d)) continue;
+        seen.add(d);
+        try {
+          if (d.gatt && d.gatt.connected) {
+            d.gatt.disconnect();
+            n += 1;
+            log("끊음: " + (d.name || "(unnamed)"));
+          }
+        } catch (e) {
+          log("끊기 실패 (" + (d.name || "?") + "): " + e.message);
+        }
+      }
+
+      knownDevices.clear();
+      forgetLocalBle();
+      if (n) {
+        log("완료 — GATT " + n + "개 해제. 다른 Bridge 탭이 있으면 그쪽도 닫거나 끊으세요.");
+      } else {
+        log("이 페이지에서 활성 연결 없음. Mac 제어센터/시스템 설정 → 블루투스에서 OceanPedo가 남아 있으면 무시해도 되고, 보드를 리셋하면 광고가 다시 됩니다.");
+      }
+    }
+
+    async function writeCmd(type, extraBytes = []) {
+      if (!rxChar) return;
+      const buf = new Uint8Array([type, ...extraBytes]);
+      await rxChar.writeValueWithoutResponse(buf);
+    }
+
+    function u32leBytes(n) {
+      const v = n >>> 0;
+      return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+    }
+
+    async function ackBoard(type, extraBytes = []) {
+      try {
+        await writeCmd(type, extraBytes);
+      } catch (e) {
+        log("ACK write fail: " + e.message);
+      }
+    }
+
+    async function ensureSession() {
+      if (sessionId) return sessionId;
+      const res = await fetch("/api/sessions", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ locationLabel: "BLE open water" }),
+      });
+      const data = await res.json();
+      sessionId = data.id;
+      log("session " + sessionId);
+      return sessionId;
+    }
+
+    async function ensureRecording(label) {
+      if (recordingId) return recordingId;
+      try {
+        const res = await fetch("/api/imu/recordings", {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({ label: label || "idle" }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error || ("HTTP " + res.status));
+        }
+        const data = await res.json();
+        recordingId = data.id;
+        uploadedCount = 0;
+        log("CSV recording start " + recordingId + (data.fileName ? " → " + data.fileName : ""));
+        await ackBoard(CMD_ACK_RECORD_START);
+        return recordingId;
+      } catch (e) {
+        log("CSV recording start fail: " + e.message);
+        await ackBoard(CMD_ACK_ERROR, [1]);
+        throw e;
+      }
+    }
+
+    async function endRecording() {
+      if (!recordingId) return;
+      try {
+        await flushSamples(true);
+        const res = await fetch("/api/imu/recordings/" + recordingId + "/end", {
+          method: "PATCH",
+          headers: headers(),
+          body: "{}",
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json().catch(() => ({}));
+        const total = data.sampleCount != null ? data.sampleCount : uploadedCount;
+        log("CSV recording end " + recordingId + " samples=" + total);
+        await ackBoard(CMD_ACK_RECORD_END, u32leBytes(total));
+      } catch (e) {
+        log("CSV recording end fail: " + e.message);
+        await ackBoard(CMD_ACK_ERROR, [3]);
+      } finally {
+        recordingId = null;
+        uploadedCount = 0;
+      }
+    }
+
+    async function flushLive() {
+      if (!liveBuf.length) return;
+      const samples = liveBuf.splice(0, liveBuf.length);
+      try {
+        await fetch("/api/imu/live", {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({ samples }),
+        });
+      } catch (e) {
+        log("live post fail: " + e.message);
+      }
+    }
+
+    async function flushSamples(force) {
+      if (!recordingId || (!force && sampleBuf.length < 10)) return;
+      const samples = sampleBuf.splice(0, sampleBuf.length);
+      if (!samples.length) return;
+      try {
+        const res = await fetch("/api/imu/recordings/" + recordingId + "/samples", {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({ samples }),
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json().catch(() => ({}));
+        uploadedCount =
+          data.sampleCount != null ? data.sampleCount : uploadedCount + samples.length;
+        log("CSV +" + samples.length + " → uploaded=" + uploadedCount);
+        await ackBoard(CMD_ACK_SAMPLES, u32leBytes(uploadedCount));
+      } catch (e) {
+        log("CSV samples post fail: " + e.message);
+        sampleBuf.unshift(...samples);
+        await ackBoard(CMD_ACK_ERROR, [2]);
+      }
+    }
+
+    function scheduleFlush() {
+      if (flushTimer) return;
+      flushTimer = setTimeout(async () => {
+        flushTimer = null;
+        await flushLive();
+        await flushSamples(false);
+      }, 200);
+    }
+
+    let imuRxCount = 0;
+    let lastImuLogMs = 0;
+
+    async function onFrame(buf) {
+      if (buf.byteLength < 8) return;
+      const dv = new DataView(buf);
+      if (dv.getUint8(0) !== MAGIC) return;
+      const type = dv.getUint8(1);
+      const t = u32(dv, 4);
+
+      if (type === IMU_SAMPLE && buf.byteLength >= 20) {
+        const ax = i16(dv, 8) / 1000;
+        const ay = i16(dv, 10) / 1000;
+        const az = i16(dv, 12) / 1000;
+        const gx = i16(dv, 14) / 10;
+        const gy = i16(dv, 16) / 10;
+        const gz = i16(dv, 18) / 10;
+        const sample = { t, ax, ay, az, gx, gy, gz };
+        liveBuf.push(sample);
+        pushChartSample(sample);
+        if (boardRecording || recordingId) {
+          sampleBuf.push({ ...sample, label: currentLabel });
+        }
+        imuRxCount++;
+        const now = Date.now();
+        if (now - lastImuLogMs >= 2000) {
+          log(`IMU rx ~${Math.round((imuRxCount * 1000) / Math.max(1, now - lastImuLogMs))} Hz (last ax=${ax.toFixed(2)})`);
+          imuRxCount = 0;
+          lastImuLogMs = now;
+        }
+        scheduleFlush();
+        return;
+      }
+
+      // TELEM / SOS / STATUS must not await here — blocking drops IMU notifies
+      if (type === TELEM && buf.byteLength >= 18) {
+        const strokesDelta = u16(dv, 8);
+        const headingDeg = i16(dv, 10);
+        const tempC = i16(dv, 12) / 10;
+        const x = i16(dv, 14) / 100;
+        const y = i16(dv, 16) / 100;
+        Promise.resolve()
+          .then(async () => {
+            const sid = await ensureSession();
+            await fetch("/api/sessions/" + sid + "/telemetry", {
+              method: "POST",
+              headers: headers(),
+              body: JSON.stringify({
+                strokesDelta,
+                headingDeg,
+                pathDelta: [{ x, y }],
+                tempC,
+              }),
+            });
+            log(`telem Δstrokes=${strokesDelta} path=(${x},${y}) temp=${tempC}`);
+          })
+          .catch((e) => log("telem fail: " + e.message));
+        return;
+      }
+
+      if (type === SOS && buf.byteLength >= 9) {
+        const reason = dv.getUint8(8);
+        const tempC = buf.byteLength >= 11 ? i16(dv, 9) / 10 : 0;
+        const SOS_MAP = {
+          0: { type: "sound", message: "사운드 센서 임계 초과 (구조 요청)" },
+          1: { type: "hypothermia", message: "체온 35°C 미만 10초 이상 (구조 요청)" },
+          2: { type: "inactivity", message: "동작 멈춤 30초 이상 (구조 요청)" },
+        };
+        const mapped = SOS_MAP[reason] || SOS_MAP[0];
+        Promise.resolve()
+          .then(async () => {
+            const sid = await ensureSession();
+            await fetch("/api/alerts", {
+              method: "POST",
+              headers: headers(),
+              body: JSON.stringify({
+                sessionId: sid,
+                type: mapped.type,
+                tempC,
+                message: mapped.message,
+              }),
+            });
+            log(`SOS posted reason=${reason} type=${mapped.type} temp=${tempC}`);
+          })
+          .catch((e) => log("SOS fail: " + e.message));
+        return;
+      }
+
+      if (type === STATUS && buf.byteLength >= 10) {
+        const flags = dv.getUint8(8);
+        const labelId = dv.getUint8(9);
+        currentLabel = LABELS[labelId] || "idle";
+        const was = boardRecording;
+        boardRecording = !!(flags & 0x01);
+        log(`status recording=${boardRecording} label=${currentLabel}`);
+        Promise.resolve()
+          .then(async () => {
+            if (boardRecording && !was) {
+              try {
+                await ensureRecording(currentLabel);
+              } catch (_) {
+                /* ACK_ERROR already sent */
+              }
+            }
+            if (!boardRecording && was) await endRecording();
+          })
+          .catch((e) => log("status fail: " + e.message));
+      }
+    }
+
+    let currentLabel = "idle";
+
+    async function connect() {
+      try {
+        log("장치 검색… 팝업에서 OceanPedo를 선택하세요.");
+        device = await navigator.bluetooth.requestDevice({
+          filters: [
+            { name: "OceanPedo" },
+            { namePrefix: "Ocean" },
+            { services: [SERVICE_UUID] },
+          ],
+          optionalServices: [SERVICE_UUID],
+        });
+        knownDevices.add(device);
+        device.addEventListener("gattserverdisconnected", () => {
+          forgetLocalBle();
+          log("연결 끊김 — 이 탭을 떠나면 Web Bluetooth가 종료됩니다. 다시 BLE 연결을 누르세요.");
+        });
+        const server = await device.gatt.connect();
+        knownDevices.add(device);
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        txChar = await service.getCharacteristic(TX_UUID);
+        rxChar = await service.getCharacteristic(RX_UUID);
+        await txChar.startNotifications();
+        txChar.addEventListener("characteristicvaluechanged", (e) => {
+          onFrame(e.target.value.buffer.slice(
+            e.target.value.byteOffset,
+            e.target.value.byteOffset + e.target.value.byteLength
+          ));
+        });
+        setConnected(true);
+        log("연결됨: " + (device.name || "OceanPedo") + " — 이 탭을 유지하세요.");
+        await writeCmd(CMD_PING);
+        await ensureSession();
+      } catch (err) {
+        const msg = String(err && err.message ? err.message : err);
+        if (/cancel/i.test(msg)) {
+          log("연결 취소됨 — 팝업에서 장치를 고르지 않았습니다. OceanPedo가 보이면 선택 후 다시 눌러 주세요.");
+        } else {
+          log("오류: " + msg);
+        }
+        setConnected(false);
+      }
+    }
+
+    window.addEventListener("beforeunload", (e) => {
+      if (!device || !device.gatt || !device.gatt.connected) return;
+      e.preventDefault();
+      e.returnValue = "";
+    });
+
+    document.getElementById("btnConnect").onclick = connect;
+    document.getElementById("btnDisconnect").onclick = () => {
+      disconnectAll().catch((e) => log("끊기 오류: " + e.message));
+    };
+    document.getElementById("btnRecord").onclick = async () => {
+      try {
+        await writeCmd(CMD_RECORD_ON);
+        await ensureRecording(currentLabel);
+        boardRecording = true;
+        log("Record ON — CSV 저장 중");
+      } catch (e) {
+        log("Record ON fail: " + e.message);
+      }
+    };
+    document.getElementById("btnStop").onclick = async () => {
+      await writeCmd(CMD_RECORD_OFF);
+      boardRecording = false;
+      await endRecording();
+      log("Record OFF");
+    };
+
+    if (!navigator.bluetooth) {
+      log("Web Bluetooth 없음 — Chrome/Edge를 사용하세요.");
+    }
+  </script>
+</body>
+</html>

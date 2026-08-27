@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HC-06 연결 테스트</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0a1628; color: #e0e8f0;
+      display: flex; justify-content: center; align-items: center;
+      min-height: 100vh; padding: 20px;
+    }
+    .card {
+      background: #12203a; border-radius: 16px; padding: 32px;
+      max-width: 440px; width: 100%; text-align: center;
+      box-shadow: 0 4px 24px rgba(0,0,0,.4);
+    }
+    h1 { font-size: 1.3rem; margin-bottom: 8px; }
+    .sub { color: #7a8ea8; font-size: .85rem; margin-bottom: 20px; line-height: 1.45; }
+    .sub a { color: #60a5fa; }
+    .status {
+      display: inline-block; padding: 6px 16px; border-radius: 20px;
+      font-size: .85rem; margin-bottom: 20px;
+    }
+    .status.off { background: #2a1a1a; color: #f87171; }
+    .status.on  { background: #0a2a1a; color: #4ade80; }
+    .value {
+      font-size: 2.4rem; font-weight: 700; color: #60a5fa;
+      margin: 12px 0 4px; font-variant-numeric: tabular-nums;
+      min-height: 1.2em;
+    }
+    .label { color: #7a8ea8; font-size: .8rem; margin-bottom: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    button {
+      padding: 12px 22px;
+      background: #2563eb; color: #fff; border: none;
+      border-radius: 10px; font-size: 0.95rem; cursor: pointer;
+    }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #334155; cursor: not-allowed; }
+    button.ghost { background: #1e293b; border: 1px solid #334155; }
+    .log {
+      margin-top: 20px; text-align: left;
+      background: #0a1420; border-radius: 8px; padding: 12px;
+      font-size: .75rem; color: #94a3b8;
+      max-height: 180px; overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap; word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>HC-06 연결 테스트</h1>
+    <p class="sub">
+      Nano + HC-06 · 9600 baud<br />
+      스케치: <code>arduino/hc06_test/</code><br />
+      전체 기능은 <a href="/serial-bridge.html">Serial Bridge</a>
+    </p>
+
+    <div class="status off" id="status">연결 안 됨</div>
+    <div class="value" id="value">—</div>
+    <div class="label">마지막 수신 (tick)</div>
+
+    <div class="row">
+      <button type="button" id="btnConnect">시리얼 연결</button>
+      <button type="button" class="ghost" id="btnDisconnect" disabled>끊기</button>
+      <button type="button" class="ghost" id="btnPing" disabled>ping 보내기</button>
+    </div>
+
+    <div class="log" id="log"></div>
+  </div>
+  <script>
+    let port = null;
+    let writer = null;
+    let readAbort = false;
+    let lineBuf = "";
+
+    const statusEl = document.getElementById("status");
+    const valueEl = document.getElementById("value");
+    const logEl = document.getElementById("log");
+    const btnConnect = document.getElementById("btnConnect");
+    const btnDisconnect = document.getElementById("btnDisconnect");
+    const btnPing = document.getElementById("btnPing");
+
+    function log(msg) {
+      const t = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+      logEl.textContent += `[${t}] ${msg}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setConnected(on) {
+      statusEl.className = "status " + (on ? "on" : "off");
+      statusEl.textContent = on ? "연결됨" : "연결 안 됨";
+      btnConnect.disabled = on;
+      btnDisconnect.disabled = !on;
+      btnPing.disabled = !on;
+    }
+
+    function onLine(line) {
+      const s = line.trim();
+      if (!s) return;
+      log("RX: " + s);
+      const m = s.match(/^tick\s+(\d+)/i);
+      if (m) valueEl.textContent = m[1];
+    }
+
+    function pumpText(chunk) {
+      lineBuf += chunk;
+      let i;
+      while ((i = lineBuf.search(/\r\n|\n|\r/)) >= 0) {
+        const line = lineBuf.slice(0, i);
+        lineBuf = lineBuf.slice(i).replace(/^\r\n|^\n|^\r/, "");
+        onLine(line);
+      }
+    }
+
+    async function readLoop() {
+      if (!port || !port.readable) return;
+      const reader = port.readable.getReader();
+      const decoder = new TextDecoder();
+      try {
+        while (!readAbort) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value && value.length) pumpText(decoder.decode(value, { stream: true }));
+        }
+      } catch (e) {
+        if (!readAbort) log("read: " + e.message);
+      } finally {
+        try { reader.releaseLock(); } catch (_) {}
+      }
+    }
+
+    async function connect() {
+      try {
+        if (!navigator.serial) {
+          log("Web Serial 없음 — Chrome/Edge 데스크톱을 사용하세요.");
+          return;
+        }
+        log("포트 선택… (HC-06, 9600)");
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 9600 });
+        writer = port.writable.getWriter();
+        readAbort = false;
+        lineBuf = "";
+        setConnected(true);
+        log("연결됨 — 1초마다 tick 이 오면 성공");
+        readLoop();
+      } catch (err) {
+        const msg = String(err && err.message ? err.message : err);
+        if (/cancel/i.test(msg)) log("연결 취소");
+        else log("오류: " + msg);
+        setConnected(false);
+      }
+    }
+
+    async function disconnect() {
+      readAbort = true;
+      try { if (writer) { writer.releaseLock(); writer = null; } } catch (_) {}
+      try { if (port) await port.close(); } catch (_) {}
+      port = null;
+      setConnected(false);
+      log("끊김");
+    }
+
+    async function ping() {
+      if (!writer) return;
+      await writer.write(new TextEncoder().encode("ping\n"));
+      log("TX: ping");
+    }
+
+    btnConnect.onclick = connect;
+    btnDisconnect.onclick = disconnect;
+    btnPing.onclick = ping;
+
+    if (!navigator.serial) log("Web Serial 없음 — Chrome/Edge 데스크톱에서 여세요.");
+  </script>
+</body>
+</html>

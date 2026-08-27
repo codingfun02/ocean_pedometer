@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IMU 학습 데이터</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .imu-page { padding: 16px; max-width: 600px; margin: 0 auto; }
+    .imu-head { margin-bottom: 20px; }
+    .imu-head h1 { font-size: 1.25rem; margin-bottom: 6px; }
+    .imu-head p { font-size: 0.8125rem; color: var(--text-dim); line-height: 1.5; }
+    .imu-note {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 16px;
+      line-height: 1.5;
+    }
+    .imu-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .imu-actions .btn { flex: 1; min-width: 140px; text-align: center; text-decoration: none; display: inline-block; }
+    .imu-actions .btn--danger {
+      background: rgba(251, 113, 133, 0.15);
+      color: #fb7185;
+      border: 1px solid rgba(251, 113, 133, 0.4);
+    }
+    .imu-status {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      margin: -8px 0 12px;
+      min-height: 1.2em;
+    }
+    .imu-item {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px;
+      margin-bottom: 10px;
+    }
+    .imu-item__top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+    .imu-item__label {
+      font-weight: 600;
+      text-transform: capitalize;
+      color: var(--accent-cyan);
+    }
+    .imu-item__meta { font-size: 0.75rem; color: var(--text-dim); font-family: var(--font-mono); }
+    .imu-item__actions { display: flex; gap: 8px; flex-shrink: 0; }
+    .imu-item__dl {
+      display: inline-block;
+      padding: 8px 14px;
+      background: rgba(34, 211, 238, 0.15);
+      color: var(--accent-cyan);
+      border: 1px solid rgba(34, 211, 238, 0.3);
+      border-radius: 8px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      text-decoration: none;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .imu-item__del {
+      padding: 8px 12px;
+      background: rgba(251, 113, 133, 0.12);
+      color: #fb7185;
+      border: 1px solid rgba(251, 113, 133, 0.35);
+      border-radius: 8px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .imu-item__del:disabled { opacity: 0.5; cursor: not-allowed; }
+    .imu-empty { color: var(--text-dim); font-size: 0.875rem; padding: 24px; text-align: center; }
+    .back-link { display: inline-block; margin-bottom: 12px; color: var(--accent-cyan); font-size: 0.875rem; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="imu-page">
+    <a class="back-link" href="/">← 대시보드</a>
+    <div class="imu-head">
+      <h1>IMU 학습 데이터</h1>
+      <p>Nano + HC-06 Serial Bridge가 업로드한 CSV입니다. AI 학습용으로 다운로드하세요.</p>
+    </div>
+
+    <p class="imu-note">
+      목록·샘플 수·영법 라벨은 <strong>MongoDB</strong>에 저장됩니다.
+      원시 CSV는 <code>ml/data/raw/</code>, 학습용 특징 구간은
+      <a href="/imu-clip.html">파형 클립</a>으로 <code>ml/data/clips/</code>에 저장하세요.
+    </p>
+
+    <div class="imu-actions">
+      <button type="button" class="btn btn--danger" id="btn-end-all">진행 중 기록 모두 종료</button>
+      <button type="button" class="btn btn--danger" id="btn-delete-all">CSV 기록 전체 삭제</button>
+      <a class="btn" href="/imu-clip.html">파형 클립 자르기</a>
+      <a class="btn" href="/imu-live.html">실시간 가속도</a>
+      <a class="btn" href="/serial-bridge.html">HC-06 Serial Bridge</a>
+      <a class="btn" href="/api/imu/export/latest.csv" download>최신 CSV</a>
+      <a class="btn btn--secondary" href="/api/imu/export/all.csv" download>전체 합치기 CSV</a>
+      <button type="button" class="btn btn--secondary" id="btn-refresh">새로고침</button>
+    </div>
+    <p class="imu-status" id="action-status"></p>
+
+    <div id="list"></div>
+  </div>
+
+  <script>
+    function fmtDate(iso) {
+      if (!iso) return "—";
+      return new Date(iso).toLocaleString("ko-KR", { hour12: false });
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function render(rows) {
+      const el = document.getElementById("list");
+      if (!rows.length) {
+        el.innerHTML = '<p class="imu-empty">녹화 없음 · Serial Bridge에서 Record ON 후 여기에 표시됩니다.</p>';
+        return;
+      }
+      el.innerHTML = rows.map((r) => `
+        <div class="imu-item" data-id="${escapeHtml(r.id)}">
+          <div class="imu-item__top">
+            <div>
+              <div class="imu-item__label">${escapeHtml(r.label)}</div>
+              <div class="imu-item__meta">${fmtDate(r.createdAt)} · ${r.sampleCount} samples · ${escapeHtml(r.status)}</div>
+            </div>
+            <div class="imu-item__actions">
+              <a class="imu-item__dl" href="/imu-clip.html?id=${escapeHtml(r.id)}">구간 자르기</a>
+              <a class="imu-item__dl" href="${escapeHtml(r.downloadUrl)}" download>CSV</a>
+              <button type="button" class="imu-item__del" data-id="${escapeHtml(r.id)}" data-label="${escapeHtml(r.label)}">삭제</button>
+            </div>
+          </div>
+          <div class="imu-item__meta">${escapeHtml(r.fileName)}</div>
+        </div>
+      `).join("");
+
+      el.querySelectorAll(".imu-item__del").forEach((btn) => {
+        btn.addEventListener("click", () => deleteRecording(btn));
+      });
+    }
+
+    async function deleteRecording(btn) {
+      const id = btn.dataset.id;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/imu/recordings/${id}`, { method: "DELETE" });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error || res.statusText);
+        }
+        await refresh();
+      } catch (err) {
+        document.getElementById("action-status").textContent = `삭제 실패: ${err.message}`;
+        btn.disabled = false;
+      }
+    }
+
+    async function endAllActive() {
+      const status = document.getElementById("action-status");
+      const btn = document.getElementById("btn-end-all");
+      btn.disabled = true;
+      status.textContent = "종료 중…";
+      try {
+        const [imuRes, sessRes] = await Promise.all([
+          fetch("/api/imu/recordings/end-all", { method: "POST" }),
+          fetch("/api/sessions/end-all", { method: "POST" }),
+        ]);
+        const imu = await imuRes.json().catch(() => ({}));
+        const sess = await sessRes.json().catch(() => ({}));
+        if (!imuRes.ok) throw new Error(imu.error || "IMU 종료 실패");
+        if (!sessRes.ok) throw new Error(sess.error || "세션 종료 실패");
+        status.textContent = `종료 완료 · IMU 녹화 ${imu.ended || 0}건 · 수영 세션 ${sess.ended || 0}건`;
+        await refresh();
+      } catch (err) {
+        status.textContent = `종료 실패: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function deleteAllRecordings() {
+      const status = document.getElementById("action-status");
+      const btn = document.getElementById("btn-delete-all");
+      btn.disabled = true;
+      status.textContent = "전체 삭제 중…";
+      try {
+        const [recRes, clipRes] = await Promise.all([
+          fetch("/api/imu/recordings/delete-all", { method: "POST" }),
+          fetch("/api/imu/clips/delete-all", { method: "POST" }),
+        ]);
+        const rec = await recRes.json().catch(() => ({}));
+        const clip = await clipRes.json().catch(() => ({}));
+        if (!recRes.ok) throw new Error(rec.error || "recording 삭제 실패");
+        if (!clipRes.ok) throw new Error(clip.error || "clip 삭제 실패");
+        status.textContent =
+          `전체 삭제 완료 · 녹화 ${rec.deletedRecords || 0}건 · 파일 ${rec.deletedFiles || 0} · 클립 ${clip.deletedFiles || 0}`;
+        await refresh();
+      } catch (err) {
+        status.textContent = `전체 삭제 실패: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch("/api/imu/recordings");
+        render(await res.json());
+      } catch (err) {
+        document.getElementById("list").innerHTML =
+          `<p class="imu-empty">불러오기 실패: ${err.message}</p>`;
+      }
+    }
+
+    document.getElementById("btn-refresh").addEventListener("click", refresh);
+    document.getElementById("btn-end-all").addEventListener("click", endAllActive);
+    document.getElementById("btn-delete-all").addEventListener("click", deleteAllRecordings);
+    refresh();
+    setInterval(refresh, 8000);
+  </script>
+</body>
+</html>

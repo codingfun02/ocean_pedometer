@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IMU 파형 클립 — 학습용 구간 자르기</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .page { padding: 16px; max-width: 960px; margin: 0 auto; }
+    .back-link { display: inline-block; margin-bottom: 12px; color: var(--accent-cyan); font-size: 0.875rem; text-decoration: none; }
+    h1 { font-size: 1.25rem; margin-bottom: 6px; }
+    .sub { font-size: 0.8125rem; color: var(--text-dim); margin-bottom: 14px; line-height: 1.5; }
+    .note {
+      font-size: 0.75rem; color: var(--text-dim); line-height: 1.5;
+      background: rgba(34, 211, 238, 0.06); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 12px; margin-bottom: 14px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+    select, .btn { font: inherit; }
+    select {
+      background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; min-width: 200px;
+    }
+    .chart-wrap {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; margin-bottom: 10px; position: relative; touch-action: none;
+    }
+    .chart-wrap canvas { width: 100%; height: 260px; display: block; cursor: crosshair; }
+    .meta { font-size: 0.75rem; color: var(--text-dim); font-family: var(--font-mono); margin-bottom: 8px; }
+    .clips { font-size: 0.8125rem; }
+    .clips li { margin: 4px 0; }
+    .status { font-size: 0.8125rem; margin: 8px 0; min-height: 1.2em; }
+    .status.ok { color: var(--accent-cyan); }
+    .status.err { color: #fb7185; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <a class="back-link" href="/imu-data.html">← IMU 목록</a>
+    <h1>파형 클립 자르기</h1>
+    <p class="sub">
+      긴 녹화에서 <strong>특징 파형만 드래그</strong>로 고른 뒤 영법 라벨을 붙여
+      <code>ml/data/clips/</code>에 저장합니다. 학습은 이 클립을 우선 사용합니다.
+    </p>
+    <p class="note">
+      1) Serial Bridge에서 영법 라벨 + Record로 20초 이상 녹화<br />
+      2) 아래에서 녹화 선택 → 그래프에서 마우스로 구간 드래그<br />
+      3) 영법 확인 후 <strong>클립 저장</strong> (같은 영법 여러 번 반복)
+    </p>
+
+    <div class="row">
+      <select id="recSelect"><option value="">녹화 불러오는 중…</option></select>
+      <button type="button" class="btn" id="btnLoad">불러오기</button>
+      <button type="button" class="btn" id="btnRefresh">목록 새로고침</button>
+    </div>
+    <div class="row">
+      <label>영법
+        <select id="label">
+          <option value="freestyle">freestyle</option>
+          <option value="breaststroke">breaststroke</option>
+          <option value="backstroke">backstroke</option>
+          <option value="butterfly">butterfly</option>
+          <option value="idle">idle</option>
+        </select>
+      </label>
+      <button type="button" class="btn" id="btnSave" disabled>클립 저장</button>
+      <button type="button" class="btn" id="btnClear" disabled>선택 해제</button>
+    </div>
+    <div class="meta" id="meta">녹화를 선택하세요.</div>
+    <div class="status" id="status"></div>
+    <div class="chart-wrap">
+      <canvas id="chart" width="900" height="260"></canvas>
+    </div>
+    <h2 style="font-size:0.95rem;margin:12px 0 6px">저장된 클립</h2>
+    <ul class="clips" id="clipList"></ul>
+  </div>
+  <script>
+    let samples = [];
+    let recordingId = null;
+    let sel = { a: null, b: null }; // indices
+    let drag = null;
+
+    const canvas = document.getElementById("chart");
+    const statusEl = document.getElementById("status");
+    const metaEl = document.getElementById("meta");
+
+    function setStatus(msg, ok) {
+      statusEl.textContent = msg || "";
+      statusEl.className = "status " + (ok === true ? "ok" : ok === false ? "err" : "");
+    }
+
+    function range() {
+      if (sel.a == null || sel.b == null) return null;
+      const i0 = Math.min(sel.a, sel.b);
+      const i1 = Math.max(sel.a, sel.b) + 1;
+      if (i1 <= i0) return null;
+      return { i0, i1 };
+    }
+
+    function xToIndex(clientX) {
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const pad = { l: 40, r: 10 };
+      const w = rect.width;
+      const frac = (x - pad.l) / Math.max(1, w - pad.l - pad.r);
+      const i = Math.round(frac * (samples.length - 1));
+      return Math.max(0, Math.min(samples.length - 1, i));
+    }
+
+    function draw() {
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const pad = { l: 40, r: 10, t: 12, b: 24 };
+      ctx.clearRect(0, 0, w, h);
+
+      const styles = getComputedStyle(document.body);
+      const grid = styles.getPropertyValue("--border").trim() || "#334155";
+      const text = styles.getPropertyValue("--text-dim").trim() || "#94a3b8";
+
+      if (samples.length < 2) {
+        ctx.fillStyle = text;
+        ctx.font = "13px sans-serif";
+        ctx.fillText("데이터 없음 — 녹화를 불러오세요", pad.l, h / 2);
+        return;
+      }
+
+      let yMin = Infinity, yMax = -Infinity;
+      for (const s of samples) {
+        yMin = Math.min(yMin, s.ax, s.ay, s.az, -0.5);
+        yMax = Math.max(yMax, s.ax, s.ay, s.az, 0.5);
+      }
+      const span = Math.max(yMax - yMin, 0.2);
+
+      ctx.strokeStyle = grid;
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const v = yMin + (span * i) / 4;
+        const y = pad.t + (1 - (v - yMin) / span) * (h - pad.t - pad.b);
+        ctx.beginPath();
+        ctx.moveTo(pad.l, y);
+        ctx.lineTo(w - pad.r, y);
+        ctx.stroke();
+        ctx.fillStyle = text;
+        ctx.font = "10px monospace";
+        ctx.textAlign = "right";
+        ctx.fillText(v.toFixed(1), pad.l - 4, y + 3);
+      }
+
+      const r = range();
+      if (r) {
+        const x0 = pad.l + (r.i0 / (samples.length - 1)) * (w - pad.l - pad.r);
+        const x1 = pad.l + ((r.i1 - 1) / (samples.length - 1)) * (w - pad.l - pad.r);
+        ctx.fillStyle = "rgba(34, 211, 238, 0.18)";
+        ctx.fillRect(x0, pad.t, Math.max(2, x1 - x0), h - pad.t - pad.b);
+      }
+
+      const series = [
+        { key: "ax", color: "#94a3b8" },
+        { key: "ay", color: "#34d399" },
+        { key: "az", color: "#a78bfa" },
+      ];
+      for (const s of series) {
+        ctx.beginPath();
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 1.4;
+        samples.forEach((p, i) => {
+          const x = pad.l + (i / (samples.length - 1)) * (w - pad.l - pad.r);
+          const y = pad.t + (1 - (p[s.key] - yMin) / span) * (h - pad.t - pad.b);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = text;
+      ctx.font = "11px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText("ax  ay  az  — 드래그로 특징 구간 선택", pad.l, h - 6);
+    }
+
+    function updateMeta() {
+      const r = range();
+      if (!samples.length) {
+        metaEl.textContent = "녹화를 선택하세요.";
+        document.getElementById("btnSave").disabled = true;
+        document.getElementById("btnClear").disabled = true;
+        return;
+      }
+      const t0 = samples[0].t;
+      const dur = ((samples[samples.length - 1].t - t0) / 1000).toFixed(1);
+      let extra = "";
+      if (r) {
+        const sec = ((samples[r.i1 - 1].t - samples[r.i0].t) / 1000).toFixed(2);
+        extra = ` · 선택 ${r.i0}…${r.i1 - 1} (${r.i1 - r.i0} pts, ${sec}s)`;
+      }
+      metaEl.textContent = `${samples.length} pts · ${dur}s` + extra;
+      document.getElementById("btnSave").disabled = !r;
+      document.getElementById("btnClear").disabled = !r;
+    }
+
+    async function loadList() {
+      const selEl = document.getElementById("recSelect");
+      selEl.innerHTML = "<option value=\"\">불러오는 중…</option>";
+      const res = await fetch("/api/imu/recordings");
+      const rows = await res.json();
+      selEl.innerHTML = "";
+      if (!rows.length) {
+        selEl.innerHTML = "<option value=\"\">녹화 없음</option>";
+        return;
+      }
+      for (const r of rows) {
+        const opt = document.createElement("option");
+        opt.value = r.id;
+        opt.textContent = `${r.label} · ${r.sampleCount}pts · ${r.fileName || r.id}`;
+        selEl.appendChild(opt);
+      }
+      const q = new URLSearchParams(location.search).get("id");
+      if (q) selEl.value = q;
+    }
+
+    async function loadRecording() {
+      const id = document.getElementById("recSelect").value;
+      if (!id) return;
+      setStatus("불러오는 중…");
+      const res = await fetch("/api/imu/recordings/" + id + "/json");
+      if (!res.ok) {
+        setStatus("불러오기 실패", false);
+        return;
+      }
+      const data = await res.json();
+      recordingId = data.id;
+      samples = data.samples || [];
+      sel = { a: null, b: null };
+      const lab = document.getElementById("label");
+      if (data.label && lab.querySelector(`option[value="${data.label}"]`)) {
+        lab.value = data.label;
+      }
+      setStatus(`로드됨: ${data.fileName}`, true);
+      updateMeta();
+      draw();
+    }
+
+    async function saveClip() {
+      const r = range();
+      if (!r || !recordingId) return;
+      const label = document.getElementById("label").value;
+      setStatus("저장 중…");
+      const res = await fetch("/api/imu/clips", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recordingId, i0: r.i0, i1: r.i1, label }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatus(data.error || "저장 실패", false);
+        return;
+      }
+      setStatus(`저장됨 → ${data.path} (${data.sampleCount} pts, ${label})`, true);
+      loadClips();
+    }
+
+    async function loadClips() {
+      const ul = document.getElementById("clipList");
+      const res = await fetch("/api/imu/clips");
+      const rows = await res.json();
+      if (!rows.length) {
+        ul.innerHTML = "<li class=\"meta\">아직 클립 없음</li>";
+        return;
+      }
+      ul.innerHTML = rows
+        .map(
+          (c) =>
+            `<li><a href="${c.downloadUrl}" download>${c.fileName}</a> · ${c.label} · ${c.sampleCount} pts</li>`
+        )
+        .join("");
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (samples.length < 2) return;
+      canvas.setPointerCapture(e.pointerId);
+      const i = xToIndex(e.clientX);
+      drag = i;
+      sel = { a: i, b: i };
+      updateMeta();
+      draw();
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (drag == null) return;
+      sel.b = xToIndex(e.clientX);
+      updateMeta();
+      draw();
+    });
+    canvas.addEventListener("pointerup", () => {
+      drag = null;
+    });
+    window.addEventListener("resize", draw);
+
+    document.getElementById("btnLoad").onclick = () => loadRecording().catch((e) => setStatus(e.message, false));
+    document.getElementById("btnRefresh").onclick = () => loadList().then(loadClips);
+    document.getElementById("btnSave").onclick = () => saveClip().catch((e) => setStatus(e.message, false));
+    document.getElementById("btnClear").onclick = () => {
+      sel = { a: null, b: null };
+      updateMeta();
+      draw();
+    };
+
+    loadList().then(() => {
+      loadClips();
+      const q = new URLSearchParams(location.search).get("id");
+      if (q) loadRecording();
+    });
+  </script>
+</body>
+</html>

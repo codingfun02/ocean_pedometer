@@ -1,197 +1,282 @@
 /**
- * 바다 만보기 — Arduino Nano ESP32 (WiFi.h)
- * Nano 33 IoT: WiFi.h 대신 WiFiNINA.h, WiFiClient 동일.
+ * 바다 만보기 — 제품 펌웨어 (Arduino Nano ATmega328P + HC-06)
+ * 학습용 IMU 녹화는 arduino/imu_logger/ 사용.
  *
- * 1) secrets 아래 WiFi SSID/비밀번호, 서버 IP를 맞춘다.
- * 2) 서버 .env 의 DEVICE_SECRET 과 DEVICE_SECRET 상수를 맞춘다.
- * 3) MPU9250: SDA/SCL, 사운드: SOUND_PIN 아날로그.
+ * HC-06: TX→D10, RX←D11(분압), 9600
+ * I2C A4/A5: MPU6050 + MLX90614 | Sound A0
+ * Chrome: /serial-bridge.html
  */
 
-#include <WiFi.h>
-#include <HTTPClient.h>
 #include <Wire.h>
+#include <SoftwareSerial.h>
 
-const char* WIFI_SSID = "YOUR_SSID";
-const char* WIFI_PASS = "YOUR_PASS";
-const char* SERVER = "http://192.168.0.10:3000";
-const char* DEVICE_ID = "OCEAN-PEDO-A7F2";
-const char* DEVICE_SECRET = "ocean-proto-secret";
+SoftwareSerial bt(10, 11);
+const uint32_t BT_BAUD = 9600;
 
-const int SOUND_PIN = 34;
-const int SOUND_THRESHOLD = 2800;
+const int SOUND_PIN = A0;
+const int SOUND_THRESHOLD = 500;
 const int SOUND_HOLD_MS = 200;
-const unsigned long TELEMETRY_MS = 3000;
-const float SAMPLE_HZ = 50.0f;
-const float PEAK_THRESHOLD = 1.6f; // g, 튜닝
-const unsigned long REFRACTORY_MS = 400;
 
-const uint8_t MPU_ADDR = 0x68;
+const unsigned long SAMPLE_MS = 40;     // 25 Hz
+const unsigned long TELEMETRY_MS = 1000;
 
-String sessionId;
-unsigned long lastTelemetry = 0;
+const float AZ_EMA_ALPHA = 0.22f;
+const float PEAK_THRESHOLD = 0.28f;
+const float MIN_PROMINENCE = 0.20f;
+const unsigned long REFRACTORY_MS = 700;
+
+const float HYPO_TEMP_C = 35.0f;
+const unsigned long HYPO_HOLD_MS = 10000;
+const float ACTIVITY_MAG2 = 1.44f;     // 1.2g^2
+const unsigned long INACTIVITY_MS = 30000;
+const unsigned long RESCUE_ARM_MS = 5000;
+const unsigned long TEMP_MS = 500;
+
+#define MPU_ADDR 0x68
+#define MLX_ADDR 0x5A
+#define OCEAN_MAGIC 0x4F
+#define OCEAN_TELEM 0x10
+#define OCEAN_SOS   0x11
+
+uint16_t btSeq = 0;
+unsigned long lastTelem = 0;
+unsigned long lastSample = 0;
 int strokesDelta = 0;
-float posX = 0, posY = 0;
-float velX = 0, velY = 0;
-float lastAx = 0, lastAy = 0, lastAz = 1;
-bool rising = false;
-unsigned long lastPeakMs = 0;
-unsigned long soundStart = 0;
-bool sosSent = false;
 
-void mpuWrite(uint8_t reg, uint8_t val) {
-  Wire.beginTransmission(MPU_ADDR);
+bool azReady = false;
+float azEma = 0, azPrev = 0, azPrev2 = 0, azValley = 0;
+unsigned long lastPeakMs = 0;
+
+unsigned long soundStart = 0;
+bool sosSoundSent = false;
+float lastTempC = 0;
+bool mlxOk = false;
+unsigned long lastTempMs = 0;
+
+unsigned long lowTempSince = 0;
+bool hypoSent = false;
+unsigned long lastMotionMs = 0;
+bool inactiveSent = false;
+unsigned long bootMs = 0;
+
+static float fabsf_(float x) { return x < 0 ? -x : x; }
+
+void i2cWrite(uint8_t addr, uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(addr);
   Wire.write(reg);
   Wire.write(val);
   Wire.endTransmission();
 }
 
-bool mpuBegin() {
-  Wire.begin();
-  mpuWrite(0x6B, 0x00); // PWR_MGMT_1
-  delay(50);
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x75);
-  if (Wire.endTransmission(false) != 0) return false;
-  Wire.requestFrom(MPU_ADDR, (uint8_t)1);
-  return Wire.available();
+uint8_t i2cRead(uint8_t addr, uint8_t reg) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  Wire.endTransmission(false);
+  Wire.requestFrom(addr, (uint8_t)1);
+  return Wire.available() ? Wire.read() : 0;
 }
 
-bool readAccelG(float& ax, float& ay, float& az, float& tempC) {
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x3B);
-  if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom(MPU_ADDR, (uint8_t)8) < 8) return false;
-  int16_t rax = (Wire.read() << 8) | Wire.read();
-  int16_t ray = (Wire.read() << 8) | Wire.read();
-  int16_t raz = (Wire.read() << 8) | Wire.read();
-  int16_t t = (Wire.read() << 8) | Wire.read();
-  ax = rax / 16384.0f;
-  ay = ray / 16384.0f;
-  az = raz / 16384.0f;
-  tempC = t / 333.87f + 21.0f;
+void i2cReadN(uint8_t addr, uint8_t reg, uint8_t n, uint8_t* dest) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  Wire.endTransmission(false);
+  Wire.requestFrom(addr, n);
+  for (uint8_t i = 0; i < n && Wire.available(); i++) dest[i] = Wire.read();
+}
+
+void putU16(uint8_t* p, uint16_t v) {
+  p[0] = (uint8_t)v;
+  p[1] = (uint8_t)(v >> 8);
+}
+
+void putU32(uint8_t* p, uint32_t v) {
+  p[0] = (uint8_t)v;
+  p[1] = (uint8_t)(v >> 8);
+  p[2] = (uint8_t)(v >> 16);
+  p[3] = (uint8_t)(v >> 24);
+}
+
+void putI16(uint8_t* p, int16_t v) { putU16(p, (uint16_t)v); }
+
+int16_t toDeciC(float t) {
+  long v = (long)(t * 10.0f);
+  if (v > 32767) v = 32767;
+  if (v < -32768) v = -32768;
+  return (int16_t)v;
+}
+
+bool mpuBegin() {
+  Wire.begin();
+  delay(40);
+  uint8_t who = i2cRead(MPU_ADDR, 0x75);
+  if (who != 0x68 && who != 0x70 && who != 0x72) return false;
+  i2cWrite(MPU_ADDR, 0x6B, 0x00);
+  delay(40);
   return true;
 }
 
-// Simpson 한 스텝: ∫ a dt ≈ (dt/3)*(a_prev + 4*a_mid + a) 대신 dt 사다리꼴로 속도, 다시 위치.
-void integrateSimpson(float ax, float ay, float dt) {
-  static float prevAx = 0, prevAy = 0, midAx = 0, midAy = 0;
-  static int n = 0;
-  n++;
-  if (n % 2 == 1) {
-    midAx = ax;
-    midAy = ay;
-    return;
-  }
-  float h = dt * 2;
-  float dvx = (h / 6.0f) * (prevAx + 4.0f * midAx + ax) * 9.81f;
-  float dvy = (h / 6.0f) * (prevAy + 4.0f * midAy + ay) * 9.81f;
-  velX += dvx;
-  velY += dvy;
-  posX += velX * h;
-  posY += velY * h;
-  prevAx = ax;
-  prevAy = ay;
+bool readAccel(float& ax, float& ay, float& az) {
+  i2cRead(MPU_ADDR, 0x3A);
+  uint8_t r[6];
+  i2cReadN(MPU_ADDR, 0x3B, 6, r);
+  const float s = 2.0f / 32768.0f;
+  ax = (float)(int16_t)((r[0] << 8) | r[1]) * s;
+  ay = (float)(int16_t)((r[2] << 8) | r[3]) * s;
+  az = (float)(int16_t)((r[4] << 8) | r[5]) * s;
+  return true;
 }
 
-void countStrokePeak(float mag, unsigned long now) {
-  if (mag > PEAK_THRESHOLD && !rising && now - lastPeakMs > REFRACTORY_MS) {
-    strokesDelta++;
-    lastPeakMs = now;
-    rising = true;
-  }
-  if (mag < PEAK_THRESHOLD * 0.8f) rising = false;
+bool mlxBegin() {
+  Wire.beginTransmission(MLX_ADDR);
+  return Wire.endTransmission() == 0;
 }
 
-int httpJson(const char* method, const String& path, const String& body, String& response) {
-  HTTPClient http;
-  http.begin(String(SERVER) + path);
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-Device-Id", DEVICE_ID);
-  http.addHeader("X-Device-Secret", DEVICE_SECRET);
-  int code = 0;
-  if (strcmp(method, "POST") == 0) code = http.POST(body);
-  else if (strcmp(method, "PATCH") == 0) code = http.sendRequest("PATCH", body);
-  response = http.getString();
-  http.end();
-  return code;
+void updateTemp() {
+  if (!mlxOk || millis() - lastTempMs < TEMP_MS) return;
+  lastTempMs = millis();
+  Wire.beginTransmission(MLX_ADDR);
+  Wire.write(0x07);
+  if (Wire.endTransmission(false) != 0) return;
+  Wire.requestFrom(MLX_ADDR, (uint8_t)3);
+  if (Wire.available() < 2) return;
+  uint16_t raw = Wire.read();
+  raw |= (uint16_t)Wire.read() << 8;
+  if (Wire.available()) Wire.read();
+  lastTempC = (float)raw * 0.02f - 273.15f;
 }
 
-String extractId(const String& json) {
-  int i = json.indexOf("\"id\":\"");
-  if (i < 0) return "";
-  i += 6;
-  int j = json.indexOf("\"", i);
-  return json.substring(i, j);
+void notifyTelem(uint16_t dStrokes) {
+  uint8_t b[18];
+  b[0] = OCEAN_MAGIC;
+  b[1] = OCEAN_TELEM;
+  putU16(b + 2, btSeq++);
+  putU32(b + 4, millis());
+  putU16(b + 8, dStrokes);
+  putI16(b + 10, 0);
+  putI16(b + 12, toDeciC(lastTempC));
+  putI16(b + 14, 0);
+  putI16(b + 16, 0);
+  bt.write(b, 18);
 }
 
-void startSession() {
-  String res;
-  int code = httpJson("POST", "/api/sessions",
-                      "{\"locationLabel\":\"open water\"}", res);
-  sessionId = extractId(res);
-  Serial.printf("session start %d id=%s\n", code, sessionId.c_str());
+void notifySos(uint8_t reason) {
+  uint8_t b[11];
+  b[0] = OCEAN_MAGIC;
+  b[1] = OCEAN_SOS;
+  putU16(b + 2, btSeq++);
+  putU32(b + 4, millis());
+  b[8] = reason;
+  putI16(b + 9, toDeciC(lastTempC));
+  bt.write(b, 11);
 }
 
-void sendTelemetry(float tempC) {
-  if (!sessionId.length()) return;
-  char buf[320];
-  snprintf(buf, sizeof(buf),
-           "{\"t\":\"\",\"strokesDelta\":%d,\"headingDeg\":0,\"pathDelta\":[{\"x\":%.2f,\"y\":%.2f}],\"tempC\":%.1f}",
-           strokesDelta, posX, posY, tempC);
-  String res;
-  httpJson("POST", "/api/sessions/" + sessionId + "/telemetry", String(buf), res);
+void sendTelem() {
+  notifyTelem((uint16_t)strokesDelta);
   strokesDelta = 0;
 }
 
-void sendSos(float tempC) {
-  char buf[240];
-  snprintf(buf, sizeof(buf),
-           "{\"sessionId\":\"%s\",\"type\":\"sound\",\"tempC\":%.1f,\"message\":\"sound threshold\"}",
-           sessionId.c_str(), tempC);
-  String res;
-  httpJson("POST", "/api/alerts", String(buf), res);
+void noteMotion(unsigned long now) {
+  lastMotionMs = now;
+  inactiveSent = false;
+}
+
+void checkRescue(float mag2, unsigned long now) {
+  if (mag2 >= ACTIVITY_MAG2) noteMotion(now);
+
+  if (lastTempC > 0.5f && lastTempC < HYPO_TEMP_C) {
+    if (!lowTempSince) lowTempSince = now;
+    if (!hypoSent && now - lowTempSince >= HYPO_HOLD_MS) {
+      notifySos(1);
+      hypoSent = true;
+    }
+  } else {
+    lowTempSince = 0;
+    if (hypoSent && lastTempC >= HYPO_TEMP_C) hypoSent = false;
+  }
+
+  if (now - bootMs < RESCUE_ARM_MS) return;
+  if (!lastMotionMs) lastMotionMs = now;
+  if (!inactiveSent && now - lastMotionMs >= INACTIVITY_MS) {
+    notifySos(2);
+    inactiveSent = true;
+  }
+}
+
+void countStroke(float az, unsigned long now) {
+  if (!azReady) {
+    azEma = azPrev = azPrev2 = az;
+    azValley = fabsf_(az);
+    azReady = true;
+    return;
+  }
+  azEma = AZ_EMA_ALPHA * az + (1.0f - AZ_EMA_ALPHA) * azEma;
+  float a0 = fabsf_(azPrev2);
+  float a1 = fabsf_(azPrev);
+  float a2 = fabsf_(azEma);
+  if (a1 < a0 && a1 <= a2) azValley = a1;
+  else if (a2 < azValley) azValley = a2;
+
+  if (a1 > a0 && a1 >= a2 && a1 >= PEAK_THRESHOLD &&
+      (a1 - azValley) >= MIN_PROMINENCE && now - lastPeakMs > REFRACTORY_MS) {
+    strokesDelta++;
+    lastPeakMs = now;
+    azValley = a1;
+    noteMotion(now);
+    lastTelem = now;
+    sendTelem();
+  }
+  azPrev2 = azPrev;
+  azPrev = azEma;
+}
+
+void pollBtDrain() {
+  while (bt.available()) bt.read();
 }
 
 void setup() {
   Serial.begin(115200);
-  analogReadResolution(12);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(400);
-    Serial.print(".");
-  }
-  Serial.println(WiFi.localIP());
-  mpuBegin();
-  startSession();
+  bt.begin(BT_BAUD);
+  delay(200);
+  Serial.println(F("ocean_pedometer product"));
+
+  bootMs = millis();
+  lastMotionMs = bootMs;
+
+  if (!mpuBegin()) Serial.println(F("MPU fail"));
+  else Serial.println(F("MPU ok"));
+
+  mlxOk = mlxBegin();
+  Serial.println(mlxOk ? F("MLX ok") : F("MLX fail"));
 }
 
 void loop() {
-  float ax, ay, az, tempC = 0;
-  if (readAccelG(ax, ay, az, tempC)) {
-    float mag = sqrt(ax * ax + ay * ay + az * az);
-    countStrokePeak(mag, millis());
-    integrateSimpson(ax, ay, 1.0f / SAMPLE_HZ);
-    lastAx = ax;
-    lastAy = ay;
-    lastAz = az;
+  pollBtDrain();
+  updateTemp();
+
+  unsigned long now = millis();
+  if (now - lastSample >= SAMPLE_MS) {
+    lastSample = now;
+    float ax, ay, az;
+    if (readAccel(ax, ay, az)) {
+      countStroke(az, now);
+      checkRescue(ax * ax + ay * ay + az * az, now);
+    }
   }
 
   int sound = analogRead(SOUND_PIN);
   if (sound > SOUND_THRESHOLD) {
-    if (!soundStart) soundStart = millis();
-    if (!sosSent && millis() - soundStart >= SOUND_HOLD_MS) {
-      sendSos(tempC);
-      sosSent = true;
+    if (!soundStart) soundStart = now;
+    if (!sosSoundSent && now - soundStart >= (unsigned long)SOUND_HOLD_MS) {
+      notifySos(0);
+      sosSoundSent = true;
     }
   } else {
     soundStart = 0;
-    sosSent = false;
+    sosSoundSent = false;
   }
 
-  if (millis() - lastTelemetry >= TELEMETRY_MS) {
-    lastTelemetry = millis();
-    sendTelemetry(tempC);
+  if (now - lastTelem >= TELEMETRY_MS) {
+    lastTelem = now;
+    sendTelem();
   }
-
-  delay(1000.0f / SAMPLE_HZ);
 }

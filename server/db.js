@@ -9,6 +9,7 @@ const DEFAULT_DB = "ocean_pedometer";
 const LOCAL_URI = "mongodb://127.0.0.1:27017/ocean_pedometer";
 
 function hasAtlasConfig() {
+  if (process.env.USE_MEMORY_DB === "1") return false;
   return Boolean(
     process.env.MONGODB_URI?.startsWith("mongodb+srv://") ||
       (process.env.MONGODB_USERNAME && process.env.MONGODB_PASSWORD)
@@ -38,6 +39,10 @@ function ensureDbName(uri) {
 }
 
 function mongoUri() {
+  if (process.env.USE_MEMORY_DB === "1") {
+    return LOCAL_URI; // will fail local then fall back to memory
+  }
+
   const user = process.env.MONGODB_USERNAME;
   const pass = process.env.MONGODB_PASSWORD;
   const raw = process.env.MONGODB_URI;
