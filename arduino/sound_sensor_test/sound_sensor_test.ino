@@ -1,6 +1,6 @@
 /**
- * Sound sensor (AO on A0) — Arduino Nano (ATmega328P, 10-bit ADC)
- * Serial Monitor 115200.
+ * Sound sensor (AO on A0) — Arduino Uno (10-bit ADC)
+ * IDE: 보드 "Arduino Uno", Serial Monitor 115200.
  *
  * ESP32 (12-bit, threshold ~2000) copy: ../esp32/sound_sensor_test/
  */

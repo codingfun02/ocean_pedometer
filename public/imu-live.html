@@ -82,7 +82,11 @@
     <a class="back-link" href="/">← 대시보드</a>
     <div class="imu-head">
       <h1>실시간 가속도</h1>
-      <p>HC-06 Serial Bridge가 서버로 중계하는 ax / ay / az / |a| 를 시간에 따라 그립니다.</p>
+      <p>
+        이 페이지는 서버 버퍼만 그립니다. HC-06은
+        <a href="/serial-bridge.html">Serial Bridge</a>가 열어서
+        <code>/api/imu/live</code>로 중계해야 합니다.
+      </p>
     </div>
     <div class="imu-status" id="status">서버 연결 확인 중…</div>
     <div class="imu-stats">
@@ -106,8 +110,13 @@
       </div>
     </div>
     <p class="imu-note">
-      <a href="/serial-bridge.html">Serial Bridge</a> 탭이 연결돼 있어야 합니다.
-      Bridge를 닫으면 중계가 멈춥니다 — Bridge는 열어 두고 이 페이지는 새 탭으로 여세요.
+      <strong>필수 순서</strong><br />
+      1) 보드에 <code>arduino/imu_logger/</code> 업로드 (제품 <code>ocean_pedometer</code> / <code>hc06_test</code> 아님)<br />
+      2) <a href="/serial-bridge.html" target="_blank" rel="noopener">Serial Bridge</a>를
+         <strong>이 탭과 다른 새 탭</strong>에서 열어 HC-06 시리얼 연결 유지<br />
+      3) Bridge 로그에 <code>IMU rx</code>가 보이면 여기 그래프가 채워짐<br />
+      ※ <code>hc06-test.html</code>은 tick 테스트만 하고 live로 중계하지 않습니다.<br />
+      ※ Bridge와 시리얼 모니터·hc06-test를 동시에 열면 포트가 잠깁니다.
     </p>
   </div>
   <script>
@@ -209,7 +218,8 @@
 
     function applySamples(samples, updatedAt) {
       if (!Array.isArray(samples) || !samples.length) {
-        statusEl.textContent = "대기 중 — 보드가 /api/imu/live 로 샘플을 보내면 그래프가 채워집니다";
+        statusEl.textContent =
+          "대기 중 — Serial Bridge + imu_logger 가 /api/imu/live 로 보내야 합니다 (hc06-test·제품 펌웨어만으로는 안 됨)";
         statusEl.className = "imu-status imu-status--wait";
         return;
       }

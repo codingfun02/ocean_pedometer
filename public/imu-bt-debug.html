@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IMU↔HC-06 디버그</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0a1628; color: #e0e8f0;
+      min-height: 100vh; padding: 20px;
+      display: flex; justify-content: center;
+    }
+    .card {
+      background: #12203a; border-radius: 16px; padding: 28px;
+      max-width: 540px; width: 100%;
+      box-shadow: 0 4px 24px rgba(0,0,0,.4);
+    }
+    h1 { font-size: 1.2rem; margin-bottom: 8px; }
+    .sub { color: #7a8ea8; font-size: .82rem; line-height: 1.5; margin-bottom: 14px; }
+    .sub a { color: #60a5fa; }
+    .steps {
+      font-size: .78rem; color: #94a3b8; line-height: 1.55;
+      background: #0a1420; border-radius: 8px; padding: 12px; margin-bottom: 14px;
+    }
+    .warn {
+      font-size: .78rem; color: #fbbf24; line-height: 1.45;
+      border: 1px solid rgba(251,191,36,.35); border-radius: 8px;
+      padding: 10px 12px; margin-bottom: 14px;
+    }
+    .status {
+      display: inline-block; padding: 6px 14px; border-radius: 20px;
+      font-size: .85rem; margin-bottom: 10px;
+    }
+    .status.off { background: #2a1a1a; color: #f87171; }
+    .status.on { background: #0a2a1a; color: #4ade80; }
+    .bt-banner {
+      background: #0a1420; border-radius: 8px; padding: 14px; margin-bottom: 14px;
+      text-align: center;
+    }
+    .bt-banner .big {
+      font-size: 1.6rem; font-weight: 700; color: #4ade80;
+      font-variant-numeric: tabular-nums; min-height: 1.4em;
+    }
+    .bt-banner .hint { font-size: .75rem; color: #7a8ea8; margin-top: 4px; }
+    .bt-banner.bad .big { color: #f87171; }
+    .vals {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+      margin-bottom: 14px;
+    }
+    .val {
+      background: #0a1420; border-radius: 8px; padding: 12px; text-align: center;
+    }
+    .val b { display: block; font-size: 1.15rem; color: #60a5fa; font-variant-numeric: tabular-nums; }
+    .val span { font-size: .7rem; color: #7a8ea8; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    button {
+      padding: 10px 18px; background: #2563eb; color: #fff; border: none;
+      border-radius: 10px; font-size: .9rem; cursor: pointer;
+    }
+    button:disabled { background: #334155; cursor: not-allowed; }
+    button.ghost { background: #1e293b; border: 1px solid #334155; }
+    .log {
+      background: #0a1420; border-radius: 8px; padding: 12px;
+      font-size: .72rem; color: #94a3b8; max-height: 240px; overflow: auto;
+      font-family: ui-monospace, Menlo, monospace; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>IMU ↔ HC-06 디버그</h1>
+    <p class="sub">
+      스케치: <code>arduino/imu_bt_debug/</code> (기본 mode=<strong>bt</strong>)<br />
+      <a href="/wiring.html">wiring</a>
+    </p>
+    <p class="warn">
+      <strong>중요:</strong> 시리얼 연결 시 포트 이름에
+      <code>HC-06</code> / <code>Bluetooth</code> / <code>cu.HC</code> 가 있어야 합니다.<br />
+      <code>usbmodem</code> / <code>usbserial</code> / <code>Arduino</code> 를 고르면
+      USB라서 블루투스 데이터가 안 옵니다.
+    </p>
+    <div class="steps">
+      <strong>순서</strong><br />
+      1) 시리얼 연결 (HC-06) → <code>FROM_HC06</code> 확인<br />
+      2) <strong>BOTH → AX 확인</strong> 클릭<br />
+      3) 위 ax/ay/az 칸에 숫자가 채워지면 MPU+BT OK<br />
+      로그 <code>AX=0.01,AY=…,AZ=…</code> 도 같이 보임
+    </div>
+
+    <div class="status off" id="status">연결 안 됨</div>
+    <div class="bt-banner bad" id="btBanner">
+      <div class="big" id="btCount">—</div>
+      <div class="hint" id="btHint">BT 수신 대기 (FROM_HC06)</div>
+    </div>
+    <div class="vals">
+      <div class="val"><b id="v-ax">—</b><span>ax (g) · both</span></div>
+      <div class="val"><b id="v-ay">—</b><span>ay (g) · both</span></div>
+      <div class="val"><b id="v-az">—</b><span>az (g) · both</span></div>
+    </div>
+    <div class="row">
+      <button type="button" id="btnConnect">시리얼 연결 (HC-06)</button>
+      <button type="button" class="ghost" id="btnReconnect">재연결</button>
+      <button type="button" class="ghost" id="btnDisconnect" disabled>끊기</button>
+      <button type="button" class="ghost" id="btnReset">포트 정리</button>
+    </div>
+    <div class="row">
+      <button type="button" class="ghost" id="btnModeBt" disabled>BT만 (FROM_HC06)</button>
+      <button type="button" id="btnModeBoth" disabled>BOTH → AX 확인</button>
+      <button type="button" class="ghost" id="btnModeMpu" disabled>MPU만 (USB)</button>
+    </div>
+    <div class="log" id="log"></div>
+  </div>
+  <script>
+    let port = null, writer = null, reader = null;
+    let readAbort = false, busy = false, lineBuf = "";
+    let btHits = 0;
+
+    const statusEl = document.getElementById("status");
+    const logEl = document.getElementById("log");
+    const btBanner = document.getElementById("btBanner");
+    const btCount = document.getElementById("btCount");
+    const btHint = document.getElementById("btHint");
+    const btnConnect = document.getElementById("btnConnect");
+    const btnReconnect = document.getElementById("btnReconnect");
+    const btnDisconnect = document.getElementById("btnDisconnect");
+    const btnReset = document.getElementById("btnReset");
+    const btnModeBt = document.getElementById("btnModeBt");
+    const btnModeBoth = document.getElementById("btnModeBoth");
+    const btnModeMpu = document.getElementById("btnModeMpu");
+
+    function log(msg) {
+      const t = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+      logEl.textContent += `[${t}] ${msg}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setConnected(on) {
+      statusEl.className = "status " + (on ? "on" : "off");
+      statusEl.textContent = on ? "포트 열림" : "연결 안 됨";
+      btnConnect.disabled = on || busy;
+      btnReconnect.disabled = on || busy;
+      btnDisconnect.disabled = !on;
+      btnModeBt.disabled = !on;
+      btnModeBoth.disabled = !on;
+      btnModeMpu.disabled = !on;
+    }
+
+    async function sendCmd(cmd) {
+      if (!writer) {
+        log("먼저 시리얼 연결하세요");
+        return;
+      }
+      await writer.write(new TextEncoder().encode(cmd + "\n"));
+      log("TX: " + cmd);
+    }
+
+    function markBtOk(n) {
+      btHits++;
+      btBanner.classList.remove("bad");
+      btCount.textContent = String(n != null ? n : btHits);
+      btHint.textContent = "BT 경로 OK · FROM_HC06 수신";
+    }
+
+    function markWrongUsb() {
+      btBanner.classList.add("bad");
+      btCount.textContent = "USB";
+      btHint.textContent = "잘못된 포트 — HC-06을 다시 선택하세요";
+    }
+
+    function onLine(line) {
+      const s = line.trim();
+      if (!s) return;
+      log("RX: " + s);
+
+      // USB 포트를 연 경우 (스케치가 Serial로 찍는 안내문)
+      if (/\[USB\]/i.test(s) || /^TX BT_OK/i.test(s) || /via D11/i.test(s) || /usbmodem|wrong/i.test(s)) {
+        markWrongUsb();
+        log("→ 지금 열린 포트는 USB입니다. 끊고 HC-06 포트로 다시 연결하세요.");
+        return;
+      }
+
+      const bt = s.match(/FROM_HC06\s+(\d+)/i) || s.match(/FROM_HC06\s+boot/i);
+      if (bt) {
+        markBtOk(bt[1] != null ? bt[1] : "boot");
+        return;
+      }
+
+      const m = s.match(/AX=\s*([-\d.]+)\s*,\s*AY=\s*([-\d.]+)\s*,\s*AZ=\s*([-\d.]+)/i);
+      if (m) {
+        document.getElementById("v-ax").textContent = Number(m[1]).toFixed(3);
+        document.getElementById("v-ay").textContent = Number(m[2]).toFixed(3);
+        document.getElementById("v-az").textContent = Number(m[3]).toFixed(3);
+        btBanner.classList.remove("bad");
+        btHint.textContent = "BOTH OK · AX/AY/AZ 수신";
+        btCount.textContent = Number(m[1]).toFixed(2);
+        return;
+      }
+
+      if (/^MODE both/i.test(s)) {
+        log("보드 both 모드 — 곧 AX= 가 옵니다");
+        btHint.textContent = "both 모드 대기 중…";
+      }
+    }
+
+    function pump(text) {
+      lineBuf += text;
+      let i;
+      while ((i = lineBuf.search(/\r\n|\n|\r/)) >= 0) {
+        const line = lineBuf.slice(0, i);
+        lineBuf = lineBuf.slice(i).replace(/^\r\n|^\n|^\r/, "");
+        onLine(line);
+      }
+    }
+
+    async function release() {
+      readAbort = true;
+      if (reader) {
+        try { await reader.cancel(); } catch (_) {}
+        try { reader.releaseLock(); } catch (_) {}
+        reader = null;
+      }
+      if (writer) {
+        try { await writer.close(); } catch (_) {}
+        try { writer.releaseLock(); } catch (_) {}
+        writer = null;
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    async function closePort() {
+      await release();
+      if (port) {
+        try { await port.close(); } catch (_) {}
+        port = null;
+      }
+    }
+
+    async function openWithRetry(selected) {
+      if (selected.readable || selected.writable) {
+        try { await selected.close(); } catch (_) {}
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      try {
+        await selected.open({ baudRate: 115200 });
+      } catch (e) {
+        if (!/Failed to open|already/i.test(String(e.message || e))) throw e;
+        log("open 실패 → 재시도…");
+        try { await selected.close(); } catch (_) {}
+        await new Promise((r) => setTimeout(r, 700));
+        await selected.open({ baudRate: 115200 });
+      }
+    }
+
+    async function readLoop() {
+      if (!port || !port.readable) return;
+      reader = port.readable.getReader();
+      const dec = new TextDecoder();
+      try {
+        while (!readAbort) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) pump(dec.decode(value, { stream: true }));
+        }
+      } catch (e) {
+        if (!readAbort) log("read: " + e.message);
+      } finally {
+        try { if (reader) reader.releaseLock(); } catch (_) {}
+        reader = null;
+      }
+    }
+
+    async function attach(selected, label) {
+      port = selected;
+      await openWithRetry(selected);
+      writer = port.writable.getWriter();
+      readAbort = false;
+      lineBuf = "";
+      btHits = 0;
+      setConnected(true);
+      log(label);
+      log("1초마다 FROM_HC06 이 오면 BT OK. 안 오면 배선/포트/baud 문제.");
+      readLoop();
+
+      setTimeout(() => {
+        if (btHits === 0 && port) {
+          log("아직 FROM_HC06 없음 → (1) HC-06 포트인지 (2) D3→HC-06 RX (3) baud 115200");
+        }
+      }, 4000);
+    }
+
+    async function connect() {
+      if (busy || port) return;
+      if (!navigator.serial) { log("Chrome Web Serial 필요"); return; }
+      busy = true;
+      btnConnect.disabled = true;
+      try {
+        log("포트 선택: HC-06 / Bluetooth 를 고르세요 (usbmodem 금지)");
+        await attach(await navigator.serial.requestPort(), "포트 열림");
+      } catch (e) {
+        const msg = String(e.message || e);
+        await closePort();
+        setConnected(false);
+        if (!/cancel/i.test(msg)) log("오류: " + msg);
+      } finally {
+        busy = false;
+        if (!port) btnConnect.disabled = false;
+      }
+    }
+
+    async function reconnect() {
+      if (busy || port) return;
+      busy = true;
+      try {
+        const ports = await navigator.serial.getPorts();
+        if (!ports.length) { log("허용 포트 없음"); return; }
+        await attach(ports[0], "재연결");
+      } catch (e) {
+        await closePort();
+        setConnected(false);
+        log("오류: " + e.message);
+      } finally {
+        busy = false;
+        if (!port) btnConnect.disabled = false;
+      }
+    }
+
+    btnConnect.onclick = () => connect();
+    btnReconnect.onclick = () => reconnect();
+    btnDisconnect.onclick = async () => {
+      await closePort();
+      setConnected(false);
+      log("끊김");
+    };
+    btnReset.onclick = async () => {
+      await closePort();
+      try {
+        for (const p of await navigator.serial.getPorts()) {
+          try { await p.close(); } catch (_) {}
+        }
+      } catch (_) {}
+      setConnected(false);
+      log("포트 정리 완료");
+    };
+    btnModeBt.onclick = () => sendCmd("bt");
+    btnModeBoth.onclick = () => sendCmd("both");
+    btnModeMpu.onclick = () => sendCmd("mpu");
+
+    log("연결 후 「BOTH → AX 확인」을 누르세요.");
+  </script>
+</body>
+</html>

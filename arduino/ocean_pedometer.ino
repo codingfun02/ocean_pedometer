@@ -1,17 +1,19 @@
 /**
- * 바다 만보기 — 제품 펌웨어 (Arduino Nano ATmega328P + HC-06)
+ * 바다 만보기 — 제품 펌웨어 (Arduino Uno + HC-06)
  * 학습용 IMU 녹화는 arduino/imu_logger/ 사용.
  *
- * HC-06: TX→D10, RX←D11(분압), 9600
- * I2C A4/A5: MPU6050 + MLX90614 | Sound A0
+ * IDE: 보드 "Arduino Uno"
+ * HC-06: TX→D2, RX←D3(5V→3.3V 분압 권장), 115200
+ * MPU6050 + MLX90614: I2C → Uno SDA/SCL (A4/A5, 디지털 핀 아님)
+ * Sound A0
  * Chrome: /serial-bridge.html
  */
 
 #include <Wire.h>
 #include <SoftwareSerial.h>
 
-SoftwareSerial bt(10, 11);
-const uint32_t BT_BAUD = 9600;
+SoftwareSerial bluetooth(2, 3);
+const uint32_t BT_BAUD = 115200;
 
 const int SOUND_PIN = A0;
 const int SOUND_THRESHOLD = 500;
@@ -72,7 +74,7 @@ uint8_t i2cRead(uint8_t addr, uint8_t reg) {
   Wire.beginTransmission(addr);
   Wire.write(reg);
   Wire.endTransmission(false);
-  Wire.requestFrom(addr, (uint8_t)1);
+  Wire.requestFrom((uint8_t)addr, (uint8_t)1);
   return Wire.available() ? Wire.read() : 0;
 }
 
@@ -80,7 +82,7 @@ void i2cReadN(uint8_t addr, uint8_t reg, uint8_t n, uint8_t* dest) {
   Wire.beginTransmission(addr);
   Wire.write(reg);
   Wire.endTransmission(false);
-  Wire.requestFrom(addr, n);
+  Wire.requestFrom((uint8_t)addr, (uint8_t)n);
   for (uint8_t i = 0; i < n && Wire.available(); i++) dest[i] = Wire.read();
 }
 
@@ -137,7 +139,7 @@ void updateTemp() {
   Wire.beginTransmission(MLX_ADDR);
   Wire.write(0x07);
   if (Wire.endTransmission(false) != 0) return;
-  Wire.requestFrom(MLX_ADDR, (uint8_t)3);
+  Wire.requestFrom((uint8_t)MLX_ADDR, (uint8_t)3);
   if (Wire.available() < 2) return;
   uint16_t raw = Wire.read();
   raw |= (uint16_t)Wire.read() << 8;
@@ -156,7 +158,7 @@ void notifyTelem(uint16_t dStrokes) {
   putI16(b + 12, toDeciC(lastTempC));
   putI16(b + 14, 0);
   putI16(b + 16, 0);
-  bt.write(b, 18);
+  bluetooth.write(b, 18);
 }
 
 void notifySos(uint8_t reason) {
@@ -167,7 +169,7 @@ void notifySos(uint8_t reason) {
   putU32(b + 4, millis());
   b[8] = reason;
   putI16(b + 9, toDeciC(lastTempC));
-  bt.write(b, 11);
+  bluetooth.write(b, 11);
 }
 
 void sendTelem() {
@@ -230,14 +232,14 @@ void countStroke(float az, unsigned long now) {
 }
 
 void pollBtDrain() {
-  while (bt.available()) bt.read();
+  while (bluetooth.available()) bluetooth.read();
 }
 
 void setup() {
   Serial.begin(115200);
-  bt.begin(BT_BAUD);
+  bluetooth.begin(BT_BAUD);
   delay(200);
-  Serial.println(F("ocean_pedometer product"));
+  Serial.println(F("ocean_pedometer Uno+HC-06"));
 
   bootMs = millis();
   lastMotionMs = bootMs;

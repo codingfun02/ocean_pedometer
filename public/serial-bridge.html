@@ -28,7 +28,7 @@
     label.cfg { font-size: 0.75rem; color: var(--text-dim); display: block; margin-bottom: 8px; }
     label.cfg input { display: block; width: 100%; margin-top: 4px; padding: 8px; }
     .imu-stats {
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0 10px;
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 14px 0 10px;
     }
     .imu-stat {
       background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
@@ -37,10 +37,22 @@
     .imu-stat__l { font-size: 0.7rem; color: var(--text-dim); margin-top: 2px; }
     .chart-wrap {
       background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
-      padding: 10px; margin-bottom: 10px;
+      padding: 10px; margin-bottom: 10px; position: relative;
     }
     .chart-wrap h2 { font-size: 0.875rem; font-weight: 600; margin: 0 0 8px; }
     .chart-wrap canvas { width: 100%; display: block; height: 180px; }
+    .chart-empty {
+      position: absolute; left: 10px; right: 10px; top: 50%; transform: translateY(-20%);
+      text-align: center; font-size: 0.75rem; color: var(--text-dim); pointer-events: none;
+    }
+    .chart-empty.hide { display: none; }
+    .btn-hypo-on {
+      background: rgba(239, 68, 68, 0.2) !important;
+      border-color: #ef4444 !important;
+      color: #fecaca !important;
+    }
+    #hypoStatus.on { color: #f87171; }
+    #v-temp { font-family: var(--font-mono); }
     @media (max-width: 560px) {
       .imu-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
@@ -51,12 +63,13 @@
     <a class="back-link" href="/">← 대시보드</a>
     <h1>HC-06 Serial Bridge</h1>
     <p class="sub">
-      Chrome <strong>Web Serial</strong>로 Arduino Nano + HC-06에 연결합니다.
-      <strong>제품</strong> 펌웨어(<code>ocean_pedometer.ino</code>)는 TELEM/SOS,
-      <strong>학습</strong>(<code>imu_logger/</code>)은 IMU/CSV용입니다. 목적에 맞는 스케치만 업로드하세요.
+      Chrome <strong>Web Serial</strong>로 Arduino Uno + HC-06에 연결합니다.
+      <strong>제품</strong> 펌웨어(<code>ocean_pedometer.ino</code>)는 TELEM/SOS만,
+      <strong>학습·실시간 그래프</strong>는 <code>imu_logger/</code> + 이 Bridge가 필요합니다.
     </p>
     <p class="warn">
-      이 탭을 유지하세요. 그래프는 아래 차트 또는 <strong>새 탭</strong> 실시간 그래프에서 봅니다.
+      이 탭을 유지하세요. <code>hc06-test</code>·시리얼 모니터와 동시에 열면 포트가 잠깁니다.
+      open 실패 시 「포트 강제 정리」 후 「허용 포트 재연결」을 쓰세요.
     </p>
 
     <label class="cfg">Device Id
@@ -65,32 +78,48 @@
     <label class="cfg">Device Secret
       <input id="deviceSecret" value="ocean-proto-secret" />
     </label>
+    <label class="cfg">HC-06 baud (모듈 AT과 동일해야 함)
+      <select id="baudRate">
+        <option value="115200" selected>115200 (기본)</option>
+        <option value="57600">57600</option>
+        <option value="38400">38400</option>
+        <option value="9600">9600</option>
+      </select>
+    </label>
 
     <div class="status off" id="status">연결 안 됨</div>
     <div class="row">
       <button type="button" class="btn" id="btnConnect">시리얼 연결</button>
+      <button type="button" class="btn" id="btnReconnect">허용 포트 재연결</button>
       <button type="button" class="btn" id="btnDisconnect">끊기</button>
+      <button type="button" class="btn" id="btnReset">포트 강제 정리</button>
       <button type="button" class="btn" id="btnRecord" disabled>Record ON</button>
       <button type="button" class="btn" id="btnStop" disabled>Record OFF</button>
+      <button type="button" class="btn" id="btnHypo">저체온 기능 활성화</button>
       <a class="btn" href="/imu-live.html" target="_blank" rel="noopener"
          style="text-decoration:none;text-align:center">실시간 그래프 (새 탭)</a>
     </div>
+    <p class="status off" id="hypoStatus">저체온 감시: 꺼짐 · 사운드(비명) 경고는 항상 활성 (A0&gt;500 · 200ms)</p>
 
     <div class="imu-stats">
       <div class="imu-stat"><div class="imu-stat__v" id="v-mag">—</div><div class="imu-stat__l">|a| (g)</div></div>
       <div class="imu-stat"><div class="imu-stat__v" id="v-ax">—</div><div class="imu-stat__l">ax (g)</div></div>
       <div class="imu-stat"><div class="imu-stat__v" id="v-ay">—</div><div class="imu-stat__l">ay (g)</div></div>
       <div class="imu-stat"><div class="imu-stat__v" id="v-az">—</div><div class="imu-stat__l">az (g)</div></div>
+      <div class="imu-stat"><div class="imu-stat__v" id="v-temp">—</div><div class="imu-stat__l">체온 (°C)</div></div>
     </div>
     <div class="chart-wrap">
       <h2>실시간 |a| (이 탭)</h2>
       <canvas id="magChart" width="900" height="180"></canvas>
+      <div class="chart-empty" id="chartEmpty">IMU 대기 중 — 로그에 RAW: AX=… 또는 LOGGER boot 가 보여야 합니다</div>
     </div>
 
     <div class="log" id="log"></div>
     <p class="note">
-      배선: HC-06 TX→Nano D10, RX←D11 (5V→3.3V 분압 권장), 9600 baud.<br />
-      IMU → 차트 + <code>/api/imu/live</code>. Record ON 시 CSV. TELEM/SOS → 세션·알림.
+      배선: HC-06 TX→Uno <strong>D2</strong>, RX←<strong>D3</strong> (5V→3.3V 분압 권장), <strong>115200</strong> baud.
+      전체 모듈 연결은 <a href="/wiring.html">배선도</a> 참고.<br />
+      IMU는 텍스트 <code>AX=,AY=,AZ=</code> (~50 Hz) → 차트 + <code>/api/imu/live</code>.
+      Record ON 시 CSV. 사운드(비명)·저체온(토글) → Bridge 경고음. TELEM/SOS → 세션·알림.
     </p>
   </div>
   <script>
@@ -107,7 +136,9 @@
 
     let port = null;
     let writer = null;
+    let reader = null;
     let readAbort = false;
+    let busy = false;
     let recordingId = null;
     let boardRecording = false;
     let sessionId = null;
@@ -119,18 +150,208 @@
     let chartDirty = false;
     const MAX_CHART = 300;
     let acc = [];
+    let textAcc = "";
+    let textDecoder = new TextDecoder();
     let imuRxCount = 0;
     let lastImuLogMs = 0;
     let currentLabel = "idle";
+    let rxBytes = 0;
+    let rxFrames = 0;
+    let lastRxDiagMs = 0;
+    let connectedAt = 0;
+    let rawLogLeft = 12; // 연결 직후 원문 몇 줄 보여주기
+    let lastRawPreviewMs = 0;
+    let hypoEnabled = false;
+    let hypoLowSince = 0;
+    let lastTempC = NaN;
+    let lastSound = 0;
+    let soundHighSince = 0;
+    let audioCtx = null;
+    let alarmTimer = null;
+    let activeBeepOsc = null;
+    /** null | 'hypo' | 'sound' — 동시에 하나만 */
+    let alarmKind = null;
+
+    const HYPO_TEMP_C = 25;
+    const HYPO_HOLD_MS = 5000;
+    const SOUND_THRESHOLD = 500;  // ocean_pedometer와 동일
+    const SOUND_HOLD_MS = 200;
 
     const logEl = document.getElementById("log");
     const statusEl = document.getElementById("status");
+    const hypoStatusEl = document.getElementById("hypoStatus");
+    const btnHypo = document.getElementById("btnHypo");
+    const vTempEl = document.getElementById("v-temp");
     const magCanvas = document.getElementById("magChart");
+    const chartEmpty = document.getElementById("chartEmpty");
+    const btnConnect = document.getElementById("btnConnect");
+    const btnReconnect = document.getElementById("btnReconnect");
+    const btnDisconnect = document.getElementById("btnDisconnect");
+    const btnReset = document.getElementById("btnReset");
+    const btnRecord = document.getElementById("btnRecord");
+    const btnStop = document.getElementById("btnStop");
 
     function log(msg) {
       const t = new Date().toLocaleTimeString("ko-KR", { hour12: false });
       logEl.textContent += `[${t}] ${msg}\n`;
       logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function beepOnce() {
+      if (!alarmKind) return;
+      if (alarmKind === "hypo" && !hypoEnabled) return;
+      const ctx = ensureAudio();
+      if (!ctx) return;
+      if (activeBeepOsc) {
+        try { activeBeepOsc.stop(); } catch (_) {}
+        activeBeepOsc = null;
+      }
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "square";
+      // 사운드 경고는 조금 더 낮은 톤으로 구분
+      o.frequency.value = alarmKind === "sound" ? 660 : 880;
+      g.gain.setValueAtTime(0.08, ctx.currentTime);
+      o.connect(g);
+      g.connect(ctx.destination);
+      const t0 = ctx.currentTime;
+      o.start(t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.25);
+      o.stop(t0 + 0.28);
+      activeBeepOsc = o;
+      o.onended = () => {
+        if (activeBeepOsc === o) activeBeepOsc = null;
+      };
+    }
+
+    function stopAlarm(quiet) {
+      if (alarmTimer) {
+        clearInterval(alarmTimer);
+        alarmTimer = null;
+      }
+      if (activeBeepOsc) {
+        try { activeBeepOsc.stop(); } catch (_) {}
+        activeBeepOsc = null;
+      }
+      const was = alarmKind;
+      alarmKind = null;
+      if (was && !quiet) {
+        log(was === "hypo" ? "저체온 경고음 중지" : "사운드 경고음 중지");
+      }
+      updateHypoUi();
+    }
+
+    function startAlarm(kind, msg) {
+      if (kind === "hypo" && !hypoEnabled) return;
+      if (alarmKind === kind) return; // 이미 같은 종류로 울리는 중
+      // 다른 종류면 교체 (중복 방지: 타이머 하나)
+      stopAlarm(true);
+      alarmKind = kind;
+      ensureAudio();
+      log(msg);
+      beepOnce();
+      alarmTimer = setInterval(() => {
+        if (!alarmKind) {
+          stopAlarm(true);
+          return;
+        }
+        if (alarmKind === "hypo" && !hypoEnabled) {
+          stopAlarm(true);
+          return;
+        }
+        beepOnce();
+      }, 900);
+      if (kind === "hypo" && hypoStatusEl) {
+        hypoStatusEl.textContent = "저체온 감시: 경고음 울림 중 (≤25°C · 5초)";
+        hypoStatusEl.className = "status on";
+      }
+    }
+
+    function startHypoAlarm() {
+      startAlarm("hypo", "⚠ 저체온 경고 — ≤25°C 가 5초 이상 지속");
+    }
+
+    function startSoundAlarm() {
+      startAlarm("sound", "⚠ 사운드 경고 — 큰 소리(비명) 감지");
+    }
+
+    function stopHypoAlarm(quiet) {
+      if (alarmKind === "hypo") stopAlarm(quiet);
+    }
+
+    function updateHypoUi() {
+      if (!btnHypo || !hypoStatusEl) return;
+      if (hypoEnabled) {
+        btnHypo.textContent = "저체온 기능 비활성화";
+        btnHypo.classList.add("btn-hypo-on");
+        if (alarmKind !== "hypo") {
+          const t = Number.isFinite(lastTempC) ? lastTempC.toFixed(1) + "°C" : "—";
+          hypoStatusEl.textContent = "저체온 감시: 켜짐 (≤25°C · 5초 → 경고음) · 현재 " + t;
+          hypoStatusEl.className = "status on";
+        }
+      } else {
+        btnHypo.textContent = "저체온 기능 활성화";
+        btnHypo.classList.remove("btn-hypo-on");
+        hypoStatusEl.textContent = "저체온 감시: 꺼짐 · 사운드(비명) 경고는 항상 활성";
+        hypoStatusEl.className = "status off";
+      }
+    }
+
+    async function setHypoEnabled(on) {
+      ensureAudio();
+      hypoEnabled = on;
+      hypoLowSince = 0;
+      if (!on && alarmKind === "hypo") stopAlarm(true);
+      updateHypoUi();
+      if (writer) {
+        try {
+          await writer.write(new TextEncoder().encode(on ? "hypo on\n" : "hypo off\n"));
+        } catch (e) {
+          log("hypo 명령 전송 실패: " + e.message);
+        }
+      }
+      log(on ? "저체온 기능 ON (≤25°C · 5초)" : "저체온 기능 OFF");
+    }
+
+    function onTempSample(tempC) {
+      lastTempC = tempC;
+      if (vTempEl) vTempEl.textContent = Number.isFinite(tempC) ? tempC.toFixed(2) : "—";
+      if (!hypoEnabled) {
+        if (alarmKind === "hypo") stopAlarm(true);
+        return;
+      }
+      const now = Date.now();
+      if (tempC > 0.5 && tempC <= HYPO_TEMP_C) {
+        if (!hypoLowSince) hypoLowSince = now;
+        if (now - hypoLowSince >= HYPO_HOLD_MS) startHypoAlarm();
+      } else {
+        hypoLowSince = 0;
+        if (alarmKind === "hypo") stopAlarm(false);
+      }
+      updateHypoUi();
+    }
+
+    /** ocean_pedometer: SOUND > 500 이 200ms → 경고 */
+    function onSoundSample(sound) {
+      lastSound = sound;
+      const now = Date.now();
+      if (sound > SOUND_THRESHOLD) {
+        if (!soundHighSince) soundHighSince = now;
+        if (now - soundHighSince >= SOUND_HOLD_MS) startSoundAlarm();
+      } else {
+        soundHighSince = 0;
+        if (alarmKind === "sound") stopAlarm(false);
+      }
     }
 
     function fmt(n) {
@@ -152,9 +373,20 @@
     function setConnected(on) {
       statusEl.className = "status " + (on ? "on" : "off");
       statusEl.textContent = on ? "시리얼 연결됨 (HC-06)" : "연결 안 됨";
-      document.getElementById("btnConnect").disabled = on;
-      document.getElementById("btnRecord").disabled = !on;
-      document.getElementById("btnStop").disabled = !on;
+      btnConnect.disabled = on || busy;
+      btnReconnect.disabled = on || busy;
+      btnRecord.disabled = !on;
+      btnStop.disabled = !on;
+      btnReset.disabled = busy;
+    }
+
+    function logOpenFailHelp() {
+      log("—— 복구 (imu_logger는 D2/D3 · 115200) ——");
+      log("1) 「포트 강제 정리」 → HC-06 LED가 깜빡일 때까지");
+      log("2) hc06-test / 시리얼 모니터 / 다른 Bridge 탭 닫기");
+      log("3) macOS Bluetooth → HC-06 연결 해제 후 다시 연결");
+      log("4) 배선: HC-06 TX→D2, RX←D3 · baud 115200");
+      log("5) 「허용 포트 재연결」 또는 「시리얼 연결」");
     }
 
     function pushChartSample(sample) {
@@ -165,14 +397,15 @@
       document.getElementById("v-ax").textContent = fmt(sample.ax);
       document.getElementById("v-ay").textContent = fmt(sample.ay);
       document.getElementById("v-az").textContent = fmt(sample.az);
+      if (chartEmpty) chartEmpty.classList.add("hide");
       chartDirty = true;
     }
 
     function drawChart() {
       if (!magCanvas) return;
       const dpr = window.devicePixelRatio || 1;
-      const w = magCanvas.clientWidth;
-      const h = magCanvas.clientHeight;
+      const w = Math.max(magCanvas.clientWidth || 900, 100);
+      const h = Math.max(magCanvas.clientHeight || 180, 100);
       magCanvas.width = Math.round(w * dpr);
       magCanvas.height = Math.round(h * dpr);
       const ctx = magCanvas.getContext("2d");
@@ -197,7 +430,17 @@
         ctx.textAlign = "right";
         ctx.fillText(v.toFixed(1), pad.l - 4, y + 3);
       }
-      if (chartPoints.length < 2) return;
+      if (chartPoints.length < 1) return;
+      if (chartPoints.length === 1) {
+        const p = chartPoints[0];
+        const x = pad.l + (w - pad.l - pad.r) / 2;
+        const y = pad.t + (1 - (p.mag - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+        ctx.fillStyle = "#22d3ee";
+        ctx.beginPath();
+        ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
       const t0 = chartPoints[0].t;
       const t1 = chartPoints[chartPoints.length - 1].t;
       const span = Math.max(t1 - t0, 1);
@@ -219,6 +462,22 @@
       drawChart();
     }, 100);
     window.addEventListener("resize", () => { chartDirty = true; });
+
+    setInterval(() => {
+      if (!port) return;
+      const now = Date.now();
+      if (now - lastRxDiagMs < 2000) return;
+      const dt = Math.max(1, now - lastRxDiagMs);
+      const bps = Math.round((rxBytes * 1000) / dt);
+      lastRxDiagMs = now;
+      if (rxFrames === 0) {
+        log(`RX ${bps} B/s · AX= 파싱 0 — ` +
+          (rxBytes === 0
+            ? "바이트 없음 → HC-06 포트인지·imu_logger 업로드·D2/D3 확인"
+            : "바이트는 옴 → RAW/HEX 로그 확인. LOGGER boot·AX= 없으면 스케치/baud 문제"));
+      }
+      rxBytes = 0;
+    }, 2000);
 
     async function writeCmd(type, extraBytes = []) {
       if (!writer) return;
@@ -319,6 +578,128 @@
       }, 200);
     }
 
+    function ingestImuSample(sample) {
+      liveBuf.push(sample);
+      pushChartSample(sample);
+      if (boardRecording || recordingId) {
+        sampleBuf.push({ ...sample, label: currentLabel });
+      }
+      imuRxCount++;
+      rxFrames++;
+      const now = Date.now();
+      if (now - lastImuLogMs >= 2000) {
+        log(`IMU rx ~${Math.round((imuRxCount * 1000) / Math.max(1, now - lastImuLogMs))} Hz |a|=${Math.sqrt(sample.ax * sample.ax + sample.ay * sample.ay + sample.az * sample.az).toFixed(2)}`);
+        imuRxCount = 0;
+        lastImuLogMs = now;
+      }
+      scheduleFlush();
+    }
+
+    function onTextLine(line) {
+      const s = line.trim();
+      if (!s) return;
+
+      if (rawLogLeft > 0) {
+        rawLogLeft--;
+        log("RAW: " + s.slice(0, 120));
+      }
+
+      // imu_logger / imu_bt_debug both — 디버그 페이지와 동일 정규식
+      const m = s.match(/AX=\s*([-\d.]+)\s*,\s*AY=\s*([-\d.]+)\s*,\s*AZ=\s*([-\d.]+)/i);
+      if (m) {
+        ingestImuSample({
+          t: Date.now(),
+          ax: parseFloat(m[1]),
+          ay: parseFloat(m[2]),
+          az: parseFloat(m[3]),
+          gx: 0,
+          gy: 0,
+          gz: 0,
+        });
+        return;
+      }
+
+      const sens = s.match(/TEMP=\s*([-\d.]+)\s*,\s*SOUND=\s*(\d+)/i);
+      if (sens) {
+        const tempC = parseFloat(sens[1]);
+        const sound = parseInt(sens[2], 10);
+        onTempSample(tempC);
+        onSoundSample(sound);
+        if (!window.__lastSensLog || Date.now() - window.__lastSensLog > 2000) {
+          window.__lastSensLog = Date.now();
+          log(`sens TEMP=${tempC.toFixed(2)} SOUND=${sound}`);
+        }
+        return;
+      }
+
+      if (/^SOUND\s+ALARM/i.test(s)) {
+        startSoundAlarm();
+        return;
+      }
+
+      if (/^HYPO\b/i.test(s)) {
+        if (/alarm/i.test(s)) {
+          if (hypoEnabled) startHypoAlarm();
+          else log("bt HYPO ALARM 무시 — 저체온 기능 꺼짐");
+        } else {
+          log("bt: " + s.slice(0, 80));
+        }
+        return;
+      }
+
+      const st = s.match(/STATUS\s+rec=(\d+)\s+label=(\d+)/i);
+      if (st) {
+        const was = boardRecording;
+        boardRecording = st[1] === "1";
+        currentLabel = LABELS[Number(st[2])] || "idle";
+        log(`status recording=${boardRecording} label=${currentLabel}`);
+        Promise.resolve()
+          .then(async () => {
+            if (boardRecording && !was) await ensureRecording(currentLabel);
+            if (!boardRecording && was) await endRecording();
+          })
+          .catch((e) => log("status fail: " + e.message));
+        return;
+      }
+
+      if (/^STROKE\b/i.test(s) || /^STROKES=/i.test(s)) {
+        log("bt: " + s.slice(0, 80));
+        return;
+      }
+
+      if (/^LOGGER\b/i.test(s) || /^FROM_HC06/i.test(s) || /^MPU_FAIL/i.test(s) || /^MODE=/i.test(s)) {
+        log("bt: " + s.slice(0, 80));
+      }
+    }
+
+    function pumpText(chunk) {
+      // hex 미리보기 (연결 초반, 파싱 실패 진단)
+      const now = Date.now();
+      if (rawLogLeft > 0 && now - lastRawPreviewMs > 800 && chunk.length) {
+        lastRawPreviewMs = now;
+        const n = Math.min(chunk.length, 24);
+        let hex = "";
+        let asc = "";
+        for (let i = 0; i < n; i++) {
+          const b = chunk[i];
+          hex += b.toString(16).padStart(2, "0") + " ";
+          asc += b >= 32 && b < 127 ? String.fromCharCode(b) : ".";
+        }
+        log("HEX: " + hex.trim() + " | " + asc);
+      }
+
+      textAcc += textDecoder.decode(chunk, { stream: true });
+      // \r\n / \n / \r 모두 줄바꿈으로
+      textAcc = textAcc.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      let nl;
+      while ((nl = textAcc.indexOf("\n")) >= 0) {
+        const line = textAcc.slice(0, nl);
+        textAcc = textAcc.slice(nl + 1);
+        onTextLine(line);
+      }
+      if (textAcc.length > 2048) textAcc = textAcc.slice(-256);
+    }
+
     function onFrame(buf) {
       if (buf.byteLength < 8) return;
       const dv = new DataView(buf);
@@ -327,7 +708,7 @@
       const t = u32(dv, 4);
 
       if (type === IMU_SAMPLE && buf.byteLength >= 20) {
-        const sample = {
+        ingestImuSample({
           t,
           ax: i16(dv, 8) / 1000,
           ay: i16(dv, 10) / 1000,
@@ -335,26 +716,14 @@
           gx: i16(dv, 14) / 10,
           gy: i16(dv, 16) / 10,
           gz: i16(dv, 18) / 10,
-        };
-        liveBuf.push(sample);
-        pushChartSample(sample);
-        if (boardRecording || recordingId) {
-          sampleBuf.push({ ...sample, label: currentLabel });
-        }
-        imuRxCount++;
-        const now = Date.now();
-        if (now - lastImuLogMs >= 2000) {
-          log(`IMU rx ~${Math.round((imuRxCount * 1000) / Math.max(1, now - lastImuLogMs))} Hz ax=${sample.ax.toFixed(2)}`);
-          imuRxCount = 0;
-          lastImuLogMs = now;
-        }
-        scheduleFlush();
+        });
         return;
       }
 
       if (type === TELEM && buf.byteLength >= 18) {
         const strokesDelta = u16(dv, 8);
         const tempC = i16(dv, 12) / 10;
+        onTempSample(tempC);
         const x = i16(dv, 14) / 100;
         const y = i16(dv, 16) / 100;
         Promise.resolve()
@@ -379,9 +748,43 @@
       if (type === SOS && buf.byteLength >= 9) {
         const reason = dv.getUint8(8);
         const tempC = buf.byteLength >= 11 ? i16(dv, 9) / 10 : 0;
+        // 저체온 SOS: Bridge 토글 OFF면 무시 (보드에 남은 hypo on / 구펌웨어 대비)
+        if (reason === 1 && !hypoEnabled) {
+          log("SOS hypothermia 무시 — 저체온 기능 꺼짐");
+          return;
+        }
+        // 저체온: Bridge 경고음만 (대시보드 사이렌 중복 방지)
+        if (reason === 1 && hypoEnabled) {
+          onTempSample(tempC);
+          startHypoAlarm();
+          log(`SOS hypothermia (Bridge 경고음만) temp=${tempC}`);
+          return;
+        }
+        // 사운드(비명): Bridge 경고음 + 알림 API (대시보드는 사이렌 제외)
+        if (reason === 0) {
+          startSoundAlarm();
+          const sidPromise = ensureSession();
+          Promise.resolve()
+            .then(async () => {
+              const sid = await sidPromise;
+              await fetch("/api/alerts", {
+                method: "POST",
+                headers: headers(),
+                body: JSON.stringify({
+                  sessionId: sid,
+                  type: "sound",
+                  tempC,
+                  message: "사운드 센서 임계 초과 (구조 요청)",
+                }),
+              });
+              log(`SOS sound temp=${tempC}`);
+            })
+            .catch((e) => log("SOS sound fail: " + e.message));
+          return;
+        }
         const SOS_MAP = {
           0: { type: "sound", message: "사운드 센서 임계 초과 (구조 요청)" },
-          1: { type: "hypothermia", message: "체온 35°C 미만 10초 이상 (구조 요청)" },
+          1: { type: "hypothermia", message: "체온 ≤25°C 5초 이상 (구조 요청)" },
           2: { type: "inactivity", message: "동작 멈춤 30초 이상 (구조 요청)" },
         };
         const mapped = SOS_MAP[reason] || SOS_MAP[0];
@@ -415,7 +818,10 @@
     }
 
     function pumpBytes(chunk) {
+      rxBytes += chunk.length;
       for (let i = 0; i < chunk.length; i++) acc.push(chunk[i]);
+      // 버퍼 폭주 방지
+      if (acc.length > 4096) acc.splice(0, acc.length - 512);
       while (acc.length >= 8) {
         if (acc[0] !== MAGIC) {
           acc.shift();
@@ -427,68 +833,256 @@
           continue;
         }
         if (acc.length < need) return;
-        const frame = new Uint8Array(acc.splice(0, need));
-        onFrame(frame.buffer);
+        const bytes = acc.splice(0, need);
+        const frame = new Uint8Array(bytes);
+        onFrame(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength));
       }
     }
 
     async function readLoop() {
       if (!port || !port.readable) return;
-      const reader = port.readable.getReader();
+      reader = port.readable.getReader();
       try {
         while (!readAbort) {
           const { value, done } = await reader.read();
           if (done) break;
-          if (value && value.length) pumpBytes(value);
+          if (value && value.length) {
+            pumpBytes(value);
+            pumpText(value);
+          }
         }
       } catch (e) {
-        if (!readAbort) log("read error: " + e.message);
+        if (!readAbort) {
+          log("read error: " + e.message);
+          await closePort();
+          setConnected(false);
+        }
       } finally {
-        try { reader.releaseLock(); } catch (_) {}
+        try { if (reader) reader.releaseLock(); } catch (_) {}
+        reader = null;
       }
     }
 
-    async function connect() {
+    async function releaseStreams() {
+      readAbort = true;
+      if (reader) {
+        try { await reader.cancel(); } catch (_) {}
+        try { reader.releaseLock(); } catch (_) {}
+        reader = null;
+      }
+      if (writer) {
+        try { await writer.close(); } catch (_) {}
+        try { writer.releaseLock(); } catch (_) {}
+        writer = null;
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    async function closePort() {
+      await releaseStreams();
+      if (port) {
+        try {
+          if (port.readable || port.writable) await port.close();
+        } catch (_) {}
+        port = null;
+      }
+      acc = [];
+      textAcc = "";
+    }
+
+    async function forceResetPorts() {
+      await closePort();
+      if (!navigator.serial) return;
       try {
-        if (!navigator.serial) {
-          log("Web Serial 없음 — Chrome/Edge (데스크톱)를 사용하세요.");
-          return;
+        const ports = await navigator.serial.getPorts();
+        for (const p of ports) {
+          try { await p.close(); } catch (_) {}
         }
-        log("포트 선택… HC-06 / 9600 baud");
-        port = await navigator.serial.requestPort();
-        await port.open({ baudRate: 9600 });
-        writer = port.writable.getWriter();
-        readAbort = false;
-        setConnected(true);
-        log("연결됨 — 이 탭을 유지하세요.");
-        writeCmd(CMD_PING);
-        ensureSession().catch((e) => log(e.message));
-        readLoop();
+        log("포트 정리 완료 (" + ports.length + "개)");
+      } catch (e) {
+        log("포트 정리: " + e.message);
+      }
+      setConnected(false);
+    }
+
+    function selectedBaud() {
+      const el = document.getElementById("baudRate");
+      const n = el ? Number(el.value) : 115200;
+      return Number.isFinite(n) && n > 0 ? n : 115200;
+    }
+
+    /** imu_logger와 동일 baud. Chrome은 첫 open이 자주 실패해 재시도. */
+    async function openWithRetry(selected) {
+      const baud = selectedBaud();
+      if (selected.readable || selected.writable) {
+        log("이미 열린 핸들 닫는 중…");
+        try { await selected.close(); } catch (_) {}
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      try {
+        await selected.open({ baudRate: baud });
+        return;
+      } catch (e1) {
+        const m = String(e1 && e1.message ? e1.message : e1);
+        if (!/Failed to open|already/i.test(m)) throw e1;
+        log("open 실패 → 정리 후 재시도… (macOS+HC-06에서 흔함)");
+        try { await selected.close(); } catch (_) {}
+        await new Promise((r) => setTimeout(r, 700));
+        await selected.open({ baudRate: baud });
+      }
+    }
+
+    async function attachPort(selected, label) {
+      port = selected;
+      await openWithRetry(selected);
+      writer = port.writable.getWriter();
+      readAbort = false;
+      acc = [];
+      textAcc = "";
+      rawLogLeft = 12;
+      lastRawPreviewMs = 0;
+      rxBytes = 0;
+      rxFrames = 0;
+      chartPoints = [];
+      lastRxDiagMs = Date.now();
+      connectedAt = Date.now();
+      if (chartEmpty) chartEmpty.classList.remove("hide");
+      setConnected(true);
+      chartDirty = true;
+      drawChart();
+      log(label + " @ " + selectedBaud() + " baud — RAW/HEX 로그 확인");
+      log("※ HC-06 포트 · SoftSerial D2/D3 · baud 115200");
+      log("사운드 경고: A0>500 · 200ms (ocean_pedometer와 동일, 항상 ON)");
+      ensureAudio();
+      // SoftSerial: 읽기 먼저. 고속에서는 바이너리 CMD 대신 텍스트가 RX에 유리
+      readLoop();
+      ensureSession().catch((e) => log(e.message));
+      setTimeout(() => {
+        if (!writer || !port) return;
+        // 연결 시 보드 저체온을 항상 OFF로 맞춤 (이전에 ON 남아 있어도 UI와 동기화)
+        writer.write(new TextEncoder().encode("hypo off\n")).catch(() => {});
+        if (hypoEnabled) {
+          writer.write(new TextEncoder().encode("hypo on\n")).catch(() => {});
+        } else {
+          stopAlarm(true);
+        }
+        writer.write(new TextEncoder().encode("ping\n")).catch((e) => log("ping fail: " + e.message));
+      }, 1500);
+    }
+
+    async function connect() {
+      if (busy) { log("처리 중…"); return; }
+      if (port) { log("이미 연결됨. 먼저 끊기를 누르세요."); return; }
+      if (!navigator.serial) {
+        log("Web Serial 없음 — Chrome/Edge (데스크톱)를 사용하세요.");
+        return;
+      }
+      busy = true;
+      setConnected(false);
+      btnConnect.disabled = true;
+      btnReconnect.disabled = true;
+      try {
+        log("포트 선택… HC-06 / " + selectedBaud() + " baud (imu_logger BT_BAUD와 동일)");
+        const selected = await navigator.serial.requestPort();
+        await attachPort(selected, "시리얼 연결됨");
       } catch (err) {
         const msg = String(err && err.message ? err.message : err);
-        if (/cancel/i.test(msg)) log("연결 취소됨");
-        else log("오류: " + msg);
+        try { if (port) await closePort(); } catch (_) {}
+        try {
+          const ports = await navigator.serial.getPorts();
+          for (const p of ports) {
+            try { await p.close(); } catch (_) {}
+          }
+        } catch (_) {}
+        port = null;
         setConnected(false);
+        if (/cancel/i.test(msg)) log("연결 취소됨");
+        else {
+          log("오류: " + msg);
+          logOpenFailHelp();
+        }
+      } finally {
+        busy = false;
+        if (!port) {
+          btnConnect.disabled = false;
+          btnReconnect.disabled = false;
+        }
+      }
+    }
+
+    async function reconnectGranted() {
+      if (busy) { log("처리 중…"); return; }
+      if (port) { log("이미 연결됨."); return; }
+      if (!navigator.serial) return;
+      busy = true;
+      btnConnect.disabled = true;
+      btnReconnect.disabled = true;
+      try {
+        const ports = await navigator.serial.getPorts();
+        if (!ports.length) {
+          log("허용된 포트 없음 → 「시리얼 연결」로 포트를 선택하세요.");
+          return;
+        }
+        log("허용 포트 " + ports.length + "개 중 첫 번째로 재연결…");
+        await attachPort(ports[0], "재연결됨");
+      } catch (err) {
+        const msg = String(err && err.message ? err.message : err);
+        await closePort();
+        setConnected(false);
+        log("오류: " + msg);
+        logOpenFailHelp();
+      } finally {
+        busy = false;
+        if (!port) {
+          btnConnect.disabled = false;
+          btnReconnect.disabled = false;
+        }
       }
     }
 
     async function disconnect() {
-      readAbort = true;
-      if (recordingId) {
-        try { await endRecording(); } catch (_) {}
+      if (busy) return;
+      busy = true;
+      try {
+        if (recordingId) {
+          try { await endRecording(); } catch (_) {}
+        }
+        await closePort();
+        setConnected(false);
+        stopAlarm(true);
+        log("연결 종료");
+      } finally {
+        busy = false;
+        btnConnect.disabled = false;
+        btnReconnect.disabled = false;
       }
-      try { if (writer) { writer.releaseLock(); writer = null; } } catch (_) {}
-      try { if (port) await port.close(); } catch (_) {}
-      port = null;
-      acc = [];
-      setConnected(false);
-      log("연결 종료");
     }
 
-    document.getElementById("btnConnect").onclick = connect;
-    document.getElementById("btnDisconnect").onclick = () => disconnect();
-    document.getElementById("btnRecord").onclick = async () => {
-      await writeCmd(CMD_RECORD_ON);
+    btnConnect.onclick = () => { connect(); };
+    btnReconnect.onclick = () => { reconnectGranted(); };
+    btnDisconnect.onclick = () => { disconnect(); };
+    if (btnHypo) {
+      btnHypo.onclick = () => { setHypoEnabled(!hypoEnabled); };
+      updateHypoUi();
+    }
+    btnReset.onclick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        if (recordingId) {
+          try { await endRecording(); } catch (_) {}
+        }
+        await forceResetPorts();
+      } finally {
+        busy = false;
+        btnConnect.disabled = false;
+        btnReconnect.disabled = false;
+      }
+    };
+    btnRecord.onclick = async () => {
+      if (writer) {
+        try { await writer.write(new TextEncoder().encode("record on\n")); } catch (_) {}
+      }
       try {
         await ensureRecording(currentLabel);
         boardRecording = true;
@@ -497,8 +1091,10 @@
         log("Record ON fail: " + e.message);
       }
     };
-    document.getElementById("btnStop").onclick = async () => {
-      await writeCmd(CMD_RECORD_OFF);
+    btnStop.onclick = async () => {
+      if (writer) {
+        try { await writer.write(new TextEncoder().encode("record off\n")); } catch (_) {}
+      }
       boardRecording = false;
       await endRecording();
       log("Record OFF");
@@ -506,6 +1102,11 @@
 
     if (!navigator.serial) {
       log("Web Serial 없음 — Chrome/Edge 데스크톱에서 여세요.");
+    } else {
+      log("준비됨. imu_logger 업로드 후 이 Bridge로 연결하세요 (hc06-test와 동시 사용 금지).");
+      navigator.serial.getPorts().then((ports) => {
+        if (ports.length) log("이전에 허용한 포트 " + ports.length + "개 → 「허용 포트 재연결」 가능");
+      }).catch(() => {});
     }
   </script>
 </body>

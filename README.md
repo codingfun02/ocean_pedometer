@@ -1,8 +1,8 @@
 # 바다 만보기 대시보드
 
-Arduino Nano(ATmega328P) + HC-06에서 Bluetooth SPP로 올린 수영 세션을 Node.js + MongoDB 대시보드에서 보고, 사운드·저체온·무동작 구조 요청 시 가족과 웹 앱에 알림을 보냅니다.
+Arduino Uno + HC-06에서 Bluetooth SPP로 올린 수영 세션을 Node.js + MongoDB 대시보드에서 보고, 사운드·저체온·무동작 구조 요청 시 가족과 웹 앱에 알림을 보냅니다.
 
-**이전 Nano ESP32(WiFi/BLE) 펌웨어**는 [`arduino/esp32/`](arduino/esp32/) 에 보관되어 있습니다.
+**이전 보드:** Nano+HC-06은 git `main`에 커밋되어 있고, Nano ESP32(WiFi/BLE)는 [`arduino/esp32/`](arduino/esp32/) 에 있습니다.
 
 ## 실행
 
@@ -23,10 +23,10 @@ npm start
 
 ## 하드웨어
 
-- **Arduino Nano (ATmega328P)** — IDE에서 보드 `Arduino Nano` 선택
-- **HC-06** — 기본 9600 baud, 페어링 PIN 보통 `1234`
-  - TX → Nano **D10**, RX ← **D11** (5V→3.3V 분압 권장)
-- MPU6050 (+ 제품: MLX90614) I2C **A4/A5**, 사운드 **A0**
+- **Arduino Uno** — IDE에서 보드 `Arduino Uno` 선택
+- **HC-06** — **115200 baud**, 페어링 PIN 보통 `1234`
+  - TX → Uno **D2**, RX ← **D3** (`SoftwareSerial bluetooth(2, 3)`, 5V→3.3V 분압 권장)
+- MPU6050 (+ 제품: MLX90614) → Uno **SDA / SCL** (A4/A5와 동일, 디지털 핀 아님), 사운드 **A0**
 
 플래시 용량 때문에 스케치를 나눕니다.
 
@@ -36,7 +36,8 @@ npm start
 | [`arduino/imu_logger/`](arduino/imu_logger/) | 학습용 IMU CSV |
 | [`arduino/hc06_test/`](arduino/hc06_test/) | 블루투스 연결만 |
 
-Chrome에서 HC-06 페어링 후 [Serial Bridge](http://localhost:3000/serial-bridge.html) 또는 [HC-06 테스트](http://localhost:3000/hc06-test.html). 상세는 [arduino/PROTOCOL.md](arduino/PROTOCOL.md).
+Chrome에서 HC-06 페어링 후 [Serial Bridge](http://localhost:3000/serial-bridge.html) 또는 [HC-06 테스트](http://localhost:3000/hc06-test.html).  
+**모듈·센서 전체 배선:** [wiring.html](http://localhost:3000/wiring.html) · [arduino/PROTOCOL.md](arduino/PROTOCOL.md).
 
 ## 거리
 

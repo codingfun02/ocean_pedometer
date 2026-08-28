@@ -179,10 +179,25 @@ function ensureAudioCtx() {
   return audioCtx;
 }
 
-/** Max-loud siren: multi-oscillator + compressor drive. Needs unlocked AudioContext. */
+/** Max-loud siren. Overlapping calls are ignored until the previous finishes. */
+let sirenPlayingUntil = 0;
+let sirenNodes = [];
+
+function stopAlertSiren() {
+  for (const n of sirenNodes) {
+    try { n.stop(); } catch (_) {}
+  }
+  sirenNodes = [];
+}
+
 function playAlertSiren() {
+  const nowMs = Date.now();
+  if (nowMs < sirenPlayingUntil) return; // 중복 사이렌 차단
+  sirenPlayingUntil = nowMs + 8500;
+
   const ctx = ensureAudioCtx();
   if (!ctx) return;
+  stopAlertSiren();
   const now = ctx.currentTime;
   const duration = 8;
 
@@ -239,6 +254,7 @@ function playAlertSiren() {
     lfo.start(now);
     osc.stop(now + duration + 0.05);
     lfo.stop(now + duration + 0.05);
+    sirenNodes.push(osc, lfo);
   }
 
   // Extra piercing chirp bursts every second
@@ -256,6 +272,7 @@ function playAlertSiren() {
     cg.connect(drive);
     chirp.start(t0);
     chirp.stop(t0 + 0.42);
+    sirenNodes.push(chirp);
   }
 
   if (navigator.vibrate) {
@@ -290,7 +307,9 @@ function maybeNotifyNewAlerts(nextAlerts) {
   }
   if (!fresh.length) return;
 
-  playAlertSiren();
+  // hypothermia·sound 는 Bridge 경고음으로 처리 (대시보드 사이렌 중복 방지)
+  const forSiren = fresh.filter((a) => a.type !== "hypothermia" && a.type !== "sound");
+  if (forSiren.length) playAlertSiren();
 
   if (!("Notification" in window) || Notification.permission !== "granted") return;
 
@@ -465,7 +484,7 @@ async function refresh() {
     maybeNotifyNewAlerts(a);
     alerts = a;
     $("connect-label").textContent = health.ok
-      ? "Arduino Nano + HC-06 · 서버 연결됨"
+      ? "Arduino Uno + HC-06 · 서버 연결됨"
       : "서버 오류";
     $("connect-banner").classList.toggle("is-off", !health.ok);
     $("connect-sync").textContent = health.db ? "MongoDB" : "DB 없음";

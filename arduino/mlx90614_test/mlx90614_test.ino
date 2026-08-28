@@ -1,14 +1,14 @@
 /**
- * MLX90614 object temperature test — Arduino Nano (ATmega328P)
+ * MLX90614 object temperature test — Arduino Uno
  * Library: Adafruit MLX90614 (Library Manager)
  *
- * Wiring (I2C):
+ * Wiring (I2C — 디지털 핀 아님):
  *   VIN/VCC -> 5V or 3.3V (모듈 사양 확인)
  *   GND     -> GND
- *   SDA     -> A4
- *   SCL     -> A5
+ *   SDA     -> Uno SDA (A4)
+ *   SCL     -> Uno SCL (A5)
  *
- * Serial Monitor 115200
+ * IDE: 보드 "Arduino Uno", Serial Monitor 115200
  * ESP32 copy: ../esp32/mlx90614_test/
  */
 

@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>배선도 — Arduino Uno + HC-06</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .page { padding: 16px; max-width: 720px; margin: 0 auto; }
+    .back-link { display: inline-block; margin-bottom: 12px; color: var(--accent-cyan); font-size: 0.875rem; text-decoration: none; }
+    h1 { font-size: 1.35rem; margin-bottom: 6px; }
+    h2 { font-size: 1.05rem; margin: 22px 0 10px; color: var(--accent-cyan); }
+    .sub { font-size: 0.8125rem; color: var(--text-dim); margin-bottom: 16px; line-height: 1.5; }
+    .warn {
+      font-size: 0.8125rem; color: #fbbf24; background: rgba(251, 191, 36, 0.08);
+      border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 8px;
+      padding: 10px 12px; margin-bottom: 16px; line-height: 1.45;
+    }
+    .note {
+      font-size: 0.75rem; color: var(--text-dim); line-height: 1.5;
+      margin: 8px 0 0;
+    }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 0.8125rem;
+      margin-bottom: 8px; background: var(--bg-card);
+      border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+    }
+    th, td {
+      text-align: left; padding: 10px 12px;
+      border-bottom: 1px solid var(--border); vertical-align: top;
+    }
+    th { color: var(--text-dim); font-weight: 600; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.03em; }
+    tr:last-child td { border-bottom: none; }
+    td code, .mono { font-family: var(--font-mono); color: var(--accent-cyan); }
+    .pinmap {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px 14px; font-family: var(--font-mono); font-size: 0.72rem;
+      line-height: 1.55; color: var(--text-dim); white-space: pre; overflow-x: auto;
+      margin: 10px 0 16px;
+    }
+    .chip {
+      display: inline-block; font-size: 0.7rem; padding: 2px 8px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--text-dim); margin-right: 6px; margin-bottom: 6px;
+    }
+    .chip.on { border-color: rgba(34, 211, 238, 0.4); color: var(--accent-cyan); }
+    .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+    .links a.btn { text-decoration: none; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <a class="back-link" href="/">← 대시보드</a>
+    <h1>모듈·센서 배선도</h1>
+    <p class="sub">
+      보드: <strong>Arduino Uno</strong> · 블루투스: <strong>HC-06</strong> (115200 baud)<br />
+      SoftSerial: <code>SoftwareSerial bluetooth(2, 3)</code> — RX=<strong>D2</strong>, TX=<strong>D3</strong><br />
+      IDE에서 보드를 <code>Arduino Uno</code>로 선택하세요.
+    </p>
+
+    <p class="warn">
+      HC-06 <strong>RX</strong>는 보통 3.3V 입력입니다. Uno D3(5V) → HC-06 RX 사이에
+      <strong>분압 저항</strong>(예: 1kΩ + 2kΩ)을 넣는 것을 권장합니다.
+      TX→D2는 Uno가 3.3V를 HIGH로 읽을 수 있어 직접 연결해도 됩니다.
+      <strong>GND는 모든 모듈 공통</strong>으로 묶으세요.
+    </p>
+
+    <div>
+      <span class="chip on">제품: ocean_pedometer</span>
+      <span class="chip on">학습: imu_logger</span>
+      <span class="chip">테스트: hc06_test</span>
+    </div>
+
+    <h2>1. HC-06 (Bluetooth)</h2>
+    <p class="note">제품 · 학습 · BT 테스트 공통. <code>SoftwareSerial bluetooth(2, 3)</code> — D2=RX, D3=TX</p>
+    <table>
+      <thead><tr><th>HC-06</th><th>Arduino Uno</th><th>비고</th></tr></thead>
+      <tbody>
+        <tr><td>VCC</td><td><code>5V</code></td><td>모듈이 3.3V 전용이면 3.3V</td></tr>
+        <tr><td>GND</td><td><code>GND</code></td><td>공통 접지</td></tr>
+        <tr><td>TX</td><td><code>D2</code></td><td>모듈 → 보드 (수신)</td></tr>
+        <tr><td>RX</td><td><code>D3</code></td><td>보드 → 모듈 · <strong>분압 권장</strong></td></tr>
+        <tr><td>STATE / EN</td><td>(비연결)</td><td>없어도 됨</td></tr>
+      </tbody>
+    </table>
+    <p class="note">분압 예: Uno D3 — 1kΩ — HC-06 RX — 2kΩ — GND (RX≈3.3V)</p>
+
+    <h2>2. MPU6050 (가속도·자이로, I2C)</h2>
+    <p class="note">
+      <strong>디지털 핀이 아닙니다.</strong> Uno 보드에 인쇄된 <code>SDA</code> / <code>SCL</code> 핀에 연결하세요.
+      (Uno에서 SDA=A4, SCL=A5 와 전기적으로 동일 · 주소 보통 <code>0x68</code>)
+    </p>
+    <table>
+      <thead><tr><th>MPU6050</th><th>Arduino Uno</th><th>비고</th></tr></thead>
+      <tbody>
+        <tr><td>VCC</td><td><code>5V</code> 또는 <code>3.3V</code></td><td>모듈 표기 확인</td></tr>
+        <tr><td>GND</td><td><code>GND</code></td><td></td></tr>
+        <tr><td>SDA</td><td><code>SDA</code> (A4)</td><td>I2C 데이터 · D0~D13 아님</td></tr>
+        <tr><td>SCL</td><td><code>SCL</code> (A5)</td><td>I2C 클럭 · D0~D13 아님</td></tr>
+        <tr><td>INT / XDA / XCL / ADO</td><td>(비연결)</td><td>기본 주소 0x68</td></tr>
+      </tbody>
+    </table>
+
+    <h2>3. MLX90614 (비접촉 체온, I2C)</h2>
+    <p class="note">제품 펌웨어(<code>ocean_pedometer</code>) · 주소 보통 <code>0x5A</code>. MPU6050과 <strong>같은 SDA/SCL</strong>에 병렬 연결</p>
+    <table>
+      <thead><tr><th>MLX90614</th><th>Arduino Uno</th><th>비고</th></tr></thead>
+      <tbody>
+        <tr><td>VIN / VCC</td><td><code>3.3V</code> 권장 (또는 5V)</td><td>모듈 사양 확인</td></tr>
+        <tr><td>GND</td><td><code>GND</code></td><td></td></tr>
+        <tr><td>SDA</td><td><code>SDA</code> (A4)</td><td>MPU와 공유</td></tr>
+        <tr><td>SCL</td><td><code>SCL</code> (A5)</td><td>MPU와 공유</td></tr>
+      </tbody>
+    </table>
+
+    <h2>4. 사운드 센서 (아날로그)</h2>
+    <p class="note">제품 SOS(소리 임계). 모듈의 <strong>AO</strong> 핀 사용 (DO 아님)</p>
+    <table>
+      <thead><tr><th>사운드 센서</th><th>Arduino Uno</th><th>비고</th></tr></thead>
+      <tbody>
+        <tr><td>VCC</td><td><code>5V</code></td><td></td></tr>
+        <tr><td>GND</td><td><code>GND</code></td><td></td></tr>
+        <tr><td>AO</td><td><code>A0</code></td><td>임계값 코드상 약 500 (10비트)</td></tr>
+        <tr><td>DO</td><td>(비연결)</td><td></td></tr>
+      </tbody>
+    </table>
+
+    <h2>5. 녹화 버튼 (학습용만)</h2>
+    <p class="note"><code>imu_logger</code> 전용. INPUT_PULLUP — 누르면 GND로 연결</p>
+    <table>
+      <thead><tr><th>부품</th><th>Arduino Uno</th><th>비고</th></tr></thead>
+      <tbody>
+        <tr><td>택트 스위치 한쪽</td><td><code>D4</code></td><td></td></tr>
+        <tr><td>택트 스위치 다른쪽</td><td><code>GND</code></td><td>외부 풀업 저항 불필요</td></tr>
+      </tbody>
+    </table>
+
+    <h2>스케치별 필요한 모듈</h2>
+    <table>
+      <thead><tr><th>스케치</th><th>HC-06</th><th>MPU6050</th><th>MLX90614</th><th>사운드</th><th>D4 버튼</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><code>hc06_test</code></td>
+          <td>○</td><td>—</td><td>—</td><td>—</td><td>—</td>
+        </tr>
+        <tr>
+          <td><code>imu_logger</code> (학습)</td>
+          <td>○</td><td>○</td><td>—</td><td>—</td><td>○</td>
+        </tr>
+        <tr>
+          <td><code>ocean_pedometer</code> (제품)</td>
+          <td>○</td><td>○</td><td>○</td><td>○</td><td>—</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>한눈에 보는 핀맵</h2>
+    <div class="pinmap">Arduino Uno
+─────────────
+D2   ←── HC-06 TX
+D3   ──→ HC-06 RX  (분압 권장)
+D4   ←── 녹화 버튼 → GND   (학습만)
+
+A0   ←── 사운드 AO          (제품만)
+SDA  ←── MPU6050 SDA + MLX90614 SDA   (보드 표기 SDA = A4, 디지털 핀 아님)
+SCL  ←── MPU6050 SCL + MLX90614 SCL   (보드 표기 SCL = A5, 디지털 핀 아님)
+
+5V   ──→ HC-06 VCC, 센서 VCC*
+3.3V ──→ MLX90614 (권장) / 3.3V 전용 모듈
+GND  ──→ 모든 모듈 GND 공통
+
+* MPU/사운드는 모듈 표기에 따라 5V 또는 3.3V</div>
+
+    <h2>전원·주의</h2>
+    <ul class="note" style="padding-left:18px;margin:0">
+      <li>Uno는 USB로 전원 공급 가능합니다.</li>
+      <li>HC-06 페어링 PIN은 보통 <code>1234</code> 또는 <code>0000</code>입니다.</li>
+      <li>I2C 두 센서는 SDA/SCL을 <strong>병렬</strong>로 꽂고, 주소가 달라야 합니다 (MPU 0x68, MLX 0x5A).</li>
+      <li>USB Serial(D0/D1)은 디버그용 — HC-06과 겹치지 않습니다 (HC-06은 D2/D3).</li>
+    </ul>
+
+    <div class="links">
+      <a class="btn" href="/hc06-test.html">HC-06 연결 테스트</a>
+      <a class="btn" href="/serial-bridge.html">Serial Bridge</a>
+      <a class="btn" href="/">대시보드</a>
+    </div>
+  </div>
+</body>
+</html>

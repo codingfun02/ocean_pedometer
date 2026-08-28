@@ -55,9 +55,12 @@
   <div class="card">
     <h1>HC-06 연결 테스트</h1>
     <p class="sub">
-      Nano + HC-06 · 9600 baud<br />
+      Uno + HC-06 · D2/D3 · 115200 baud<br />
       스케치: <code>arduino/hc06_test/</code><br />
-      전체 기능은 <a href="/serial-bridge.html">Serial Bridge</a>
+      전체 기능은 <a href="/serial-bridge.html">Serial Bridge</a> ·
+      배선은 <a href="/wiring.html">배선도</a><br />
+      <strong>LED:</strong> 깜빡임 = 대기 · 계속 켜짐 = OS/다른 앱이 SPP를 잡은 상태<br />
+      LED만 켜지고 여기가 「연결 안 됨」이면 → <strong>포트 강제 정리</strong> 후 재연결
     </p>
 
     <div class="status off" id="status">연결 안 됨</div>
@@ -66,8 +69,10 @@
 
     <div class="row">
       <button type="button" id="btnConnect">시리얼 연결</button>
+      <button type="button" class="ghost" id="btnReconnect">허용 포트 재연결</button>
       <button type="button" class="ghost" id="btnDisconnect" disabled>끊기</button>
       <button type="button" class="ghost" id="btnPing" disabled>ping 보내기</button>
+      <button type="button" class="ghost" id="btnReset">포트 강제 정리</button>
     </div>
 
     <div class="log" id="log"></div>
@@ -75,15 +80,19 @@
   <script>
     let port = null;
     let writer = null;
+    let reader = null;
     let readAbort = false;
     let lineBuf = "";
+    let busy = false;
 
     const statusEl = document.getElementById("status");
     const valueEl = document.getElementById("value");
     const logEl = document.getElementById("log");
     const btnConnect = document.getElementById("btnConnect");
+    const btnReconnect = document.getElementById("btnReconnect");
     const btnDisconnect = document.getElementById("btnDisconnect");
     const btnPing = document.getElementById("btnPing");
+    const btnReset = document.getElementById("btnReset");
 
     function log(msg) {
       const t = new Date().toLocaleTimeString("ko-KR", { hour12: false });
@@ -93,10 +102,22 @@
 
     function setConnected(on) {
       statusEl.className = "status " + (on ? "on" : "off");
-      statusEl.textContent = on ? "연결됨" : "연결 안 됨";
-      btnConnect.disabled = on;
+      statusEl.textContent = on ? "연결됨 (이 탭)" : "연결 안 됨";
+      btnConnect.disabled = on || busy;
+      btnReconnect.disabled = on || busy;
       btnDisconnect.disabled = !on;
       btnPing.disabled = !on;
+      btnReset.disabled = busy;
+    }
+
+    function logOpenFailHelp() {
+      log("LED가 계속 켜져 있으면: OS/다른 앱이 이미 SPP를 잡은 상태입니다.");
+      log("이 탭 UI와 LED는 따로 움직입니다. tick이 와야 「이 탭」 연결 성공입니다.");
+      log("—— 복구 ——");
+      log("1) 「포트 강제 정리」 → LED가 다시 깜빡일 때까지 대기");
+      log("2) IDE 시리얼 모니터·다른 Chrome 탭 모두 닫기");
+      log("3) LED가 안 깜빡이면: 설정→Bluetooth→HC-06 연결 해제");
+      log("4) 「허용 포트 재연결」 또는 「시리얼 연결」");
     }
 
     function onLine(line) {
@@ -117,9 +138,52 @@
       }
     }
 
+    async function releaseStreams() {
+      readAbort = true;
+      if (reader) {
+        try { await reader.cancel(); } catch (_) {}
+        try { reader.releaseLock(); } catch (_) {}
+        reader = null;
+      }
+      if (writer) {
+        try { await writer.close(); } catch (_) {}
+        try { writer.releaseLock(); } catch (_) {}
+        writer = null;
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    async function closePort() {
+      await releaseStreams();
+      if (port) {
+        try {
+          if (port.readable || port.writable) await port.close();
+        } catch (_) {}
+        port = null;
+      }
+    }
+
+    async function forceResetPorts() {
+      await closePort();
+      if (!navigator.serial) return;
+      try {
+        const ports = await navigator.serial.getPorts();
+        for (const p of ports) {
+          try {
+            await p.close();
+          } catch (_) {}
+        }
+        log("포트 정리 완료 (" + ports.length + "개). LED가 깜빡이면 대기 상태입니다.");
+        log("LED가 계속 켜져 있으면 Bluetooth에서 HC-06을 잠시 끊었다가 다시 연결하세요.");
+      } catch (e) {
+        log("포트 정리: " + e.message);
+      }
+      setConnected(false);
+    }
+
     async function readLoop() {
       if (!port || !port.readable) return;
-      const reader = port.readable.getReader();
+      reader = port.readable.getReader();
       const decoder = new TextDecoder();
       try {
         while (!readAbort) {
@@ -128,55 +192,170 @@
           if (value && value.length) pumpText(decoder.decode(value, { stream: true }));
         }
       } catch (e) {
-        if (!readAbort) log("read: " + e.message);
+        if (!readAbort) {
+          log("read: " + e.message);
+          await closePort();
+          setConnected(false);
+          log("링크 끊김. LED가 켜져 있으면 「포트 강제 정리」하세요.");
+        }
       } finally {
-        try { reader.releaseLock(); } catch (_) {}
+        try { if (reader) reader.releaseLock(); } catch (_) {}
+        reader = null;
       }
     }
 
-    async function connect() {
+    async function openWithRetry(selected) {
+      if (selected.readable || selected.writable) {
+        log("이미 열린 핸들 닫는 중…");
+        try { await selected.close(); } catch (_) {}
+        await new Promise((r) => setTimeout(r, 300));
+      }
       try {
-        if (!navigator.serial) {
-          log("Web Serial 없음 — Chrome/Edge 데스크톱을 사용하세요.");
-          return;
-        }
-        log("포트 선택… (HC-06, 9600)");
-        port = await navigator.serial.requestPort();
-        await port.open({ baudRate: 9600 });
-        writer = port.writable.getWriter();
-        readAbort = false;
-        lineBuf = "";
-        setConnected(true);
-        log("연결됨 — 1초마다 tick 이 오면 성공");
-        readLoop();
+        await selected.open({ baudRate: 115200 });
+        return;
+      } catch (e1) {
+        const m = String(e1 && e1.message ? e1.message : e1);
+        if (!/Failed to open|already/i.test(m)) throw e1;
+        log("open 실패 → 정리 후 재시도…");
+        try { await selected.close(); } catch (_) {}
+        await new Promise((r) => setTimeout(r, 700));
+        await selected.open({ baudRate: 115200 });
+      }
+    }
+
+    async function attachPort(selected, label) {
+      port = selected;
+      await openWithRetry(selected);
+      writer = port.writable.getWriter();
+      readAbort = false;
+      lineBuf = "";
+      setConnected(true);
+      log(label + " — tick이 오면 이 탭 연결 성공 (LED 켜짐과 별개로 tick 확인)");
+      readLoop();
+    }
+
+    async function connect() {
+      if (busy) { log("처리 중…"); return; }
+      if (port) { log("이미 이 탭에서 연결됨."); return; }
+      if (!navigator.serial) {
+        log("Web Serial 없음 — Chrome/Edge 데스크톱을 사용하세요.");
+        return;
+      }
+      busy = true;
+      setConnected(false);
+      btnConnect.disabled = true;
+      btnReconnect.disabled = true;
+      try {
+        log("포트 선택… (HC-06)");
+        const selected = await navigator.serial.requestPort();
+        await attachPort(selected, "시리얼 연결됨");
       } catch (err) {
         const msg = String(err && err.message ? err.message : err);
-        if (/cancel/i.test(msg)) log("연결 취소");
-        else log("오류: " + msg);
+        try { if (port) await closePort(); } catch (_) {}
+        try {
+          const ports = await navigator.serial.getPorts();
+          for (const p of ports) {
+            try { await p.close(); } catch (_) {}
+          }
+        } catch (_) {}
+        port = null;
         setConnected(false);
+        if (/cancel/i.test(msg)) log("연결 취소");
+        else {
+          log("오류: " + msg);
+          logOpenFailHelp();
+        }
+      } finally {
+        busy = false;
+        if (!port) {
+          btnConnect.disabled = false;
+          btnReconnect.disabled = false;
+        }
+      }
+    }
+
+    async function reconnectGranted() {
+      if (busy) { log("처리 중…"); return; }
+      if (port) { log("이미 이 탭에서 연결됨."); return; }
+      if (!navigator.serial) return;
+      busy = true;
+      btnConnect.disabled = true;
+      btnReconnect.disabled = true;
+      try {
+        const ports = await navigator.serial.getPorts();
+        if (!ports.length) {
+          log("허용된 포트 없음 → 「시리얼 연결」로 포트를 한 번 선택하세요.");
+          return;
+        }
+        log("허용 포트 " + ports.length + "개 중 첫 번째로 재연결…");
+        await attachPort(ports[0], "재연결됨");
+      } catch (err) {
+        const msg = String(err && err.message ? err.message : err);
+        await closePort();
+        setConnected(false);
+        log("오류: " + msg);
+        logOpenFailHelp();
+      } finally {
+        busy = false;
+        if (!port) {
+          btnConnect.disabled = false;
+          btnReconnect.disabled = false;
+        }
       }
     }
 
     async function disconnect() {
-      readAbort = true;
-      try { if (writer) { writer.releaseLock(); writer = null; } } catch (_) {}
-      try { if (port) await port.close(); } catch (_) {}
-      port = null;
-      setConnected(false);
-      log("끊김");
+      if (busy) return;
+      busy = true;
+      try {
+        await closePort();
+        setConnected(false);
+        log("이 탭 연결 끊음. LED가 켜져 있으면 「포트 강제 정리」 또는 BT 연결 해제.");
+      } finally {
+        busy = false;
+        btnConnect.disabled = false;
+        btnReconnect.disabled = false;
+      }
     }
 
     async function ping() {
       if (!writer) return;
-      await writer.write(new TextEncoder().encode("ping\n"));
-      log("TX: ping");
+      try {
+        await writer.write(new TextEncoder().encode("ping\n"));
+        log("TX: ping");
+      } catch (e) {
+        log("TX 실패: " + e.message);
+      }
     }
 
-    btnConnect.onclick = connect;
-    btnDisconnect.onclick = disconnect;
-    btnPing.onclick = ping;
+    btnConnect.onclick = () => { connect(); };
+    btnReconnect.onclick = () => { reconnectGranted(); };
+    btnDisconnect.onclick = () => { disconnect(); };
+    btnPing.onclick = () => { ping(); };
+    btnReset.onclick = async () => {
+      if (busy) return;
+      busy = true;
+      try { await forceResetPorts(); }
+      finally {
+        busy = false;
+        btnConnect.disabled = false;
+        btnReconnect.disabled = false;
+      }
+    };
 
-    if (!navigator.serial) log("Web Serial 없음 — Chrome/Edge 데스크톱에서 여세요.");
+    (async () => {
+      if (!navigator.serial) {
+        log("Web Serial 없음 — Chrome/Edge 데스크톱에서 여세요.");
+        return;
+      }
+      log("준비됨. 성공 기준 = 이 탭에 tick 수신 (LED만으로는 부족).");
+      try {
+        const ports = await navigator.serial.getPorts();
+        if (ports.length) {
+          log("이전에 허용한 포트 " + ports.length + "개 → 「허용 포트 재연결」 가능");
+        }
+      } catch (_) {}
+    })();
   </script>
 </body>
 </html>

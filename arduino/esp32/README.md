@@ -2,7 +2,8 @@
 
 이전 **Nano ESP32** 펌웨어·테스트 스케치 (WiFi HTTP, BLE GATT / OceanBle).
 
-현재 하드웨어는 **Arduino Nano (ATmega328P) + HC-06** 입니다.
+현재 하드웨어는 **Arduino Uno + HC-06** 입니다.
+(Nano+HC-06 스냅샷은 git `main`에 커밋되어 있습니다.)
 
 - 활성 스케치: [`../ocean_pedometer.ino`](../ocean_pedometer.ino)
 - Chrome 브리지: `/serial-bridge.html` (Web Serial, Bluetooth Classic SPP)
